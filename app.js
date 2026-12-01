@@ -1,44 +1,34 @@
 import { createClient } from "./vendor/supabase.esm.js";
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "./config.js?v=20261201f";
-import { mountReport, renderWall, openPostModal, flag, regionName, ago, engagement, ICON, copyLink, pct, isYT, platformName } from "./report.js?v=20261201f";
-import { renderRoster } from "./roster.js?v=20261201f";
-import { renderDiscover } from "./discover.js?v=20261201f";
-import { renderAnalytics, drillTitle } from "./analytics.js?v=20261201f";
-import { renderTrending } from "./trending.js?v=20261201f";
-import { renderInvoices, requestInvoiceDialog, statusPill as invoicePill } from "./invoices.js?v=20261201f";
-import { mountMoneyFlags, vendorFormDialog } from "./money.js?v=20261201f";
-import { mountInvoicePlan, makePlan, previewSplit } from "./invoice-plan.js?v=20261201f";
-import { renderDecks, figmaReminder } from "./decks.js?v=20261201f";
-import { mountTodoInOS, unmountTodoInOS } from "./todo.js?v=20261201f";
-import { renderClients, loadClients, SHEET_COUNTRY, sheetMarket } from "./clients.js?v=20261201f";
-import { confirmDialog } from "./dialog.js?v=20261201f";
-import { mountCampaignChat, unmountCampaignChat, chatIcon } from "./chat.js?v=20261201f";
-import { splitPeople, renderCampaignPayouts, renderPayoutsHome } from "./payouts.js?v=20261201f";
-import { renderCampaignCreators } from "./creators.js?v=20261201f";
-import { duplicateCampaignDialog, mountWrapup, wrapupDue } from "./campaign-tools.js?v=20261201f";
-import { mountNotifications, unmountNotifications } from "./notify.js?v=20261201f";
-import { renderMyWork } from "./mywork.js?v=20261201f";
-import { installInstant, loadKept, clearKept, markWrite } from "./instant.js?v=20261201f";
-import { INVOICING_ENTITIES, CLIENT_COUNTRIES, CLIENT_MARKETS, CAMPAIGN_TYPES, RELEASE_TYPES, LABEL_TYPES, STATUSES, statusLabel, normalisePO } from "./sheet-lists.js?v=20261201f";
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "./config.js?v=20261201g";
+import { mountReport, renderWall, openPostModal, flag, regionName, ago, engagement, ICON, copyLink, pct, isYT, platformName } from "./report.js?v=20261201g";
+import { renderRoster } from "./roster.js?v=20261201g";
+import { renderDiscover } from "./discover.js?v=20261201g";
+import { renderAnalytics, drillTitle } from "./analytics.js?v=20261201g";
+import { renderTrending } from "./trending.js?v=20261201g";
+import { renderInvoices, requestInvoiceDialog, statusPill as invoicePill } from "./invoices.js?v=20261201g";
+import { mountMoneyFlags, vendorFormDialog } from "./money.js?v=20261201g";
+import { mountInvoicePlan, makePlan, previewSplit } from "./invoice-plan.js?v=20261201g";
+import { renderDecks, figmaReminder } from "./decks.js?v=20261201g";
+import { mountTodoInOS, unmountTodoInOS } from "./todo.js?v=20261201g";
+import { renderClients, loadClients, SHEET_COUNTRY, sheetMarket } from "./clients.js?v=20261201g";
+import { confirmDialog } from "./dialog.js?v=20261201g";
+import { mountCampaignChat, unmountCampaignChat, chatIcon } from "./chat.js?v=20261201g";
+import { splitPeople, renderCampaignPayouts, renderPayoutsHome } from "./payouts.js?v=20261201g";
+import { renderCampaignCreators } from "./creators.js?v=20261201g";
+import { duplicateCampaignDialog, mountWrapup, wrapupDue } from "./campaign-tools.js?v=20261201g";
+import { mountNotifications, unmountNotifications } from "./notify.js?v=20261201g";
+import { renderMyWork } from "./mywork.js?v=20261201g";
+import { installInstant, loadKept, clearKept } from "./instant.js?v=20261201g";
+import { INVOICING_ENTITIES, CLIENT_COUNTRIES, CLIENT_MARKETS, CAMPAIGN_TYPES, RELEASE_TYPES, LABEL_TYPES, STATUSES, statusLabel, normalisePO } from "./sheet-lists.js?v=20261201g";
 
 const sb = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
-// Any write (or Edge Function call) means kept pages may be out of date, so they're dropped.
-{
-  const from = sb.from.bind(sb);
-  sb.from = (t) => {
-    const q = from(t);
-    for (const m of ["insert", "update", "upsert", "delete"]) { const f = q[m].bind(q); q[m] = (...a) => { pageCache.clear(); markWrite(); return f(...a); }; }
-    return q;
-  };
-  const invoke = sb.functions.invoke.bind(sb.functions);
-  sb.functions.invoke = (...a) => { if (a[0] !== "share" || a[1]?.body?.action) pageCache.clear(); return invoke(...a); };
-}
 // Instant pages (instant.js): reads come back at once from what this browser kept, then refresh in the
 // background; if anything changed, the page is redrawn quietly where you are (not while you type or a
 // dialog is open).
-let staleTimer = null, lastInput = 0;
+let staleTimer = null, lastInput = 0, quietRedraw = { hash: null, at: 0 };
 document.addEventListener("input", () => { lastInput = Date.now(); }, true);
 installInstant(sb, {
+  onWrite: () => pageCache.clear(), // a save means kept pages may be out of date
   onStale: () => {
     clearTimeout(staleTimer);
     const hash = location.hash;
@@ -47,6 +37,9 @@ installInstant(sb, {
       const busy = document.querySelector("dialog[open], .td-drawer.open, details[open].camp-menu") || Date.now() - lastInput < 4000
         || (app.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName));
       if (busy) { staleTimer = setTimeout(redraw, 3000); return; }
+      // One quiet redraw per visit is enough (and stops any loop if an answer differs every time).
+      if (quietRedraw.hash === hash && Date.now() - quietRedraw.at < 30000) return;
+      quietRedraw = { hash, at: Date.now() };
       pageCache.delete(normHash(hash));
       const y = window.scrollY;
       route().then(() => requestAnimationFrame(() => window.scrollTo(0, y)));

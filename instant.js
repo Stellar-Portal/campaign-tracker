@@ -5,11 +5,20 @@
 // After any write the app goes network-first for a few seconds, so a page redrawn after a save never
 // shows the old data. Everything kept is cleared on sign-out, and belongs to one signed-in person.
 const MEM = new Map();   // key → { r, s, at, uid }
-const DB = "stellar-os-instant", STORE = "reads", MAX = 600, MAX_AGE = 14 * 864e5, NET_FIRST_MS = 8000;
+const DB = "stellar-os-instant", STORE = "reads", MAX = 600, MAX_AGE = 14 * 864e5, NET_FIRST_MS = 3000;
 const RPC_READS = new Set(["campaign_wrapup", "campaign_invoice_plan", "figma_token_expiry", "duplicate_campaign_preview"]);
-// Live things that poll or change by the second are always read fresh (and never trigger a redraw).
-const NO_KEEP = new Set(["notifications", "campaign_messages", "campaign_visits", "link_jobs", "link_job_items"]);
-let owner = null, netFirstUntil = 0, onStale = () => {}, persistTimer = null;
+// Live things that change by the second are always read fresh (and never trigger a redraw).
+const NO_KEEP = new Set(["campaign_messages", "campaign_visits", "link_jobs", "link_job_items"]);
+// Kept (so My work opens at once) but never redraws a page: the bell checks these every minute by itself.
+const NO_REDRAW = new Set(["notifications"]);
+// Background bookkeeping that changes nothing on any page (last visit, chat recap, "mark read", the creator
+// boxes catching up with the payout sheet). These must not count as a save: a save makes the next pages
+// wait for the network, and opening a campaign would then make every tab after it load again.
+const QUIET_WRITE_TABLES = new Set(["campaign_visits", "notifications"]);
+const QUIET_RPCS = new Set(["campaign_recap", "deck_viewer_data", "notifications_mark_read", "creator_slots_refresh"]);
+const fnIsRead = (name, b) => (name === "paypal-payouts" && b.action === "check") || name === "discover" || name === "artist-search"
+  || (name === "roster" && b.action === "lookup") || (name === "share" && !b.draft_decide);
+let owner = null, netFirstUntil = 0, onStale = () => {}, onWrite = () => {}, persistTimer = null;
 const dirty = new Set();
 
 const clone = (x) => (typeof structuredClone === "function" ? structuredClone(x) : JSON.parse(JSON.stringify(x)));
@@ -57,56 +66,73 @@ export function clearKept() {
   MEM.clear(); dirty.clear(); owner = null;
   try { indexedDB.deleteDatabase(DB); } catch { /* ignore */ }
 }
-export function markWrite() { netFirstUntil = Date.now() + NET_FIRST_MS; }
+export function markWrite() { netFirstUntil = Date.now() + NET_FIRST_MS; onWrite(); }
 
-async function swr(key, run) {
+async function swr(key, run, redraw = true) {
   const hit = owner && Date.now() > netFirstUntil ? MEM.get(key) : null;
   const net = run().then((r) => {
     if (owner && r && !r.error && !r.data?.error) {
       const s = sig(r), before = MEM.get(key);
       MEM.set(key, { r, s, at: Date.now(), uid: owner }); dirty.add(key); trim(); persistSoon();
-      if (hit && before && before.s !== s) onStale();
+      if (redraw && hit && before && before.s !== s) onStale();
     }
     return r;
   });
-  if (hit) { net.catch(() => {}); return clone(hit.r); }
+  if (hit) {
+    net.catch(() => {});
+    const r = clone(hit.r);
+    // The report's cover pictures are signed links that last 6 hours: older kept ones are dropped, and the
+    // report fetches fresh ones as you scroll (like it does for the rest).
+    if (key.startsWith("fn share") && r.data?.covers && Date.now() - hit.at > 4 * 3600e3) r.data.covers = {};
+    return r;
+  }
   return net;
 }
 
 // A PostgREST read (select / rpc builder): answered from the kept copy when there is one.
-function keepThen(b) {
+function keepThen(b, redraw = true) {
   const protoThen = Object.getPrototypeOf(b).then;
   b.then = function (onF, onR) {
     const h = this.headers ?? {}, get = (n) => (typeof h.get === "function" ? h.get(n) : h[n]) ?? "";
     const key = `${this.method} ${String(this.url)} ${get("Accept")} ${get("Prefer")} ${this.body ? JSON.stringify(this.body) : ""}`;
-    return swr(key, () => protoThen.call(this, (r) => r)).then(onF, onR);
+    return swr(key, () => protoThen.call(this, (r) => r), redraw).then(onF, onR);
   };
   return b;
 }
 
 export function installInstant(sb, opts = {}) {
   onStale = opts.onStale ?? onStale;
+  onWrite = opts.onWrite ?? onWrite;
   const from = sb.from.bind(sb);
   sb.from = (t) => {
     const q = from(t);
+    if (!QUIET_WRITE_TABLES.has(t)) for (const m of ["insert", "update", "upsert", "delete"]) { const f = q[m].bind(q); q[m] = (...a) => { markWrite(); return f(...a); }; }
     if (NO_KEEP.has(t)) return q;
     const sel = q.select.bind(q);
-    q.select = (...a) => keepThen(sel(...a));
+    q.select = (...a) => keepThen(sel(...a), !NO_REDRAW.has(t));
     return q;
   };
   const rpc = sb.rpc.bind(sb);
   sb.rpc = (fn, args, o) => {
     const b = rpc(fn, args, o);
     if (RPC_READS.has(fn)) return keepThen(b);
-    markWrite();
+    if (!QUIET_RPCS.has(fn)) markWrite();
     return b;
   };
-  const inv = sb.functions.invoke.bind(sb.functions);
-  sb.functions.invoke = (name, o = {}) => {
-    const b = o.body ?? {};
-    const read = (name === "share" && !b.draft_decide && !b.covers) || (name === "discover" && ["dict", "credits"].includes(b.action));
-    if (read) return swr(`fn ${name} ${JSON.stringify(b)}`, () => inv(name, o));
-    if (!(name === "paypal-payouts" && b.action === "check") && name !== "discover") markWrite();
-    return inv(name, o);
+  // sb.functions makes a new client on every use, so the wrap goes on that getter, not on one client.
+  const fget = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(sb), "functions")?.get;
+  const wrapInvoke = (fc) => {
+    const inv = fc.invoke.bind(fc);
+    fc.invoke = (name, o = {}) => {
+      const b = o.body ?? {};
+      const read = (name === "share" && !b.draft_decide && !b.covers) || (name === "discover" && ["dict", "credits"].includes(b.action))
+        || (name === "paypal-payouts" && b.action === "check");
+      if (read) return swr(`fn ${name} ${JSON.stringify(b)}`, () => inv(name, o));
+      if (!fnIsRead(name, b)) markWrite();
+      return inv(name, o);
+    };
+    return fc;
   };
+  if (fget) Object.defineProperty(sb, "functions", { configurable: true, get: () => wrapInvoke(fget.call(sb)) });
+  else wrapInvoke(sb.functions);
 }

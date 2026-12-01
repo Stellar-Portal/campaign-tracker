@@ -4,7 +4,7 @@
 // one posted link per box (it lands in that folder) → locked. Here the team unlocks boxes and adds
 // replacement boxes for videos that didn't perform. Messages open in the team's own apps
 // (WhatsApp, Instagram, TikTok, email) with the text ready: nothing is sent or stored by the OS.
-import { esc } from "./report.js?v=20261201f";
+import { esc } from "./report.js?v=20261201g";
 
 const day = (d) => (d ? new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "");
 const handleOf = (c) => String(c?.username ?? "").replace(/^@/, "");
@@ -21,9 +21,12 @@ const boxTitle = (x) => x.kind === "replacement" ? `Replacement ${x.number}${x.r
 export async function renderCampaignCreators(el, sb, { campaign, toast, isCurrent }) {
   const cid = campaign.id;
   el.innerHTML = `<p class="muted pad">Loading creators…</p>`;
-  await sb.rpc("creator_slots_refresh", { p_campaign: cid }); // boxes follow the payout sheet's video counts
+  // Boxes follow the payout sheet's video counts. That catch-up runs in the background so the tab opens at
+  // once; when it's done, the boxes are read again and the tab is redrawn quietly if anything changed.
+  const slotsRead = () => sb.from("creator_slot_status").select("id,link_id,creator_id,kind,number,replaces_number,reason,state,in_use,needs_draft,post_url,reopened_for").eq("campaign_id", cid).eq("in_use", true);
+  Promise.resolve(sb.rpc("creator_slots_refresh", { p_campaign: cid })).then(() => slotsRead()).catch(() => {});
   const [slotRes, campRes, folderRes, rowRes, fcRes, linkRes, postRes, draftRes] = await Promise.all([
-    sb.from("creator_slot_status").select("id,link_id,creator_id,kind,number,replaces_number,reason,state,in_use,needs_draft,post_url,reopened_for").eq("campaign_id", cid).eq("in_use", true),
+    slotsRead(),
     sb.from("campaigns").select("id,artist,song,portal_drafts,portal_client_review,portal_brief,portal_message").eq("id", cid).single(),
     sb.from("campaign_folders").select("id,name,position").eq("campaign_id", cid).order("position").order("created_at"),
     sb.from("payout_rows").select("creator_id,handle").eq("campaign_id", cid),
