@@ -27,3 +27,4 @@ The one-line list lives in CLAUDE.md. Numbers are Sam's (8 was removed on 2026-1
    - Decided 2026-11-25: thresholds stay (7 days to invoice, 3 weeks "did it run", 60 days on hold); finance = Søren alone (`team_members.role = 'finance'`); admins still see finance views.
 
 17. **Business view (Sam, 2026-11-26):** make Analytics use the OS's real money (payouts, invoice requests) instead of the sheet's typed numbers, and add a quarter view.
+18. **Move off the Campaign Overview sheet (Sam, 2026-12-01):** the sheet stops being the backlog. One-time import of the sheet's current rows (numbers for the whole year, so Analytics/overview keep them), then switch the sync off (both directions) and work only in the OS, so the two never clash. Plan with Sam before starting (what to import, which columns the OS still lacks, when to switch off). Not built until then: skipping cells the sheet's dropdowns refuse.

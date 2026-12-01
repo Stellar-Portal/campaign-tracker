@@ -55,6 +55,7 @@ Sam asked: keep these until he asks to solve them, and **list them every time he
 15. **Creator link flow** (Sam, 2026-12-01): numbered boxes per video built 2026-12-01 (draft → review by Stellar or the client → one link per box → locked; team can reopen a box or add a replacement). Still: a real upload test, when to delete draft videos, and Instagram links (process-links only reads TikTok/YouTube).
 16. **Declutter the whole OS** (fewer helper notes, clearer pages; page by page with Sam's OK).
 17. **Analytics on real money** (payouts and invoice requests instead of the sheet's typed numbers, plus a quarter view).
+18. **Move off the Campaign Overview sheet** (Sam, 2026-12-01): import what's in the sheet now (so the year's numbers stay visible in the OS), then stop syncing and run without the sheet, so there are no clashes. Until then, no new work on the sync (e.g. skipping refused cells is not built).
 
 ## Standing decisions
 - **Obsidian vault (Sam, 2026-12-01):** whenever something worthwhile changes (a feature ships, a decision, a pending item added/done, a new rule), update Sam's vault too, in the same turn, without being asked: `Projects/Stellar OS.md`, the matching `Concepts/` or `Services/` note, and `Log/YYYY-MM-DD.md` (via device_bash at `$HOME/mnt/Samuele Gargiuli`). Skip it for tiny fixes and pure chat.
