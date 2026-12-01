@@ -1,8 +1,9 @@
 // Invoice plan: the parts a campaign's budget will be invoiced in (e.g. 6,000 = 3 × 2,000, monthly or upfront).
 // Shown as a card on the campaign page (team only; clients never see it). The database does the sums and the daily
-// job (06:15 UTC) either sends the request to finance by itself or reminds the campaign people.
-import { money } from "./money.js?v=20261201g";
-import { confirmDialog } from "./dialog.js?v=20261201g";
+// job (06:15 UTC) reminds the campaign people when a part is due. Nothing goes to finance by itself (Sam, 2026-12-01:
+// Søren must never get an automatic request that may be wrong); a person checks it and clicks "Request now".
+import { money } from "./money.js?v=20261201h";
+import { confirmDialog } from "./dialog.js?v=20261201h";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -39,7 +40,6 @@ export function previewSplit(total, n, every, startIso) {
   return `${amounts} · ${n > 6 ? `${names.slice(0, 5).join(", ")}, … ${names[n - 1]}` : names.join(", ")}`;
 }
 
-const BOLT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></svg>';
 const BELL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 6 2 7.5 2 7.5H4S6 15 6 9zM10 20a2 2 0 0 0 4 0"/></svg>';
 const PILL = { upcoming: "Upcoming", due: "Due", requested: "Requested", returned: "Sent back", invoiced: "Invoiced", paid: "Paid" };
 
@@ -68,9 +68,7 @@ export async function mountInvoicePlan(box, sb, c, { toast, requestInvoice, onCh
       const t = `${PILL[p.status] ?? p.status}${p.request_ref != null && !isOpen(p) ? ` #${p.request_ref}` : ""}`;
       return p.request_id && !isOpen(p) ? `<a class="inv-pill s-${esc(p.status)}" href="#/invoices">${esc(t)}</a>` : `<span class="inv-pill s-${esc(p.status)}">${esc(t)}</span>`;
     };
-    const auto = (p) => !isOpen(p) || !p.due_on ? ""
-      : p.auto_request ? `<span class="ip-auto" role="img" title="Sends to finance by itself" aria-label="Sends to finance by itself">${BOLT}</span>`
-      : `<span class="ip-auto" role="img" title="Reminds you" aria-label="Reminds you">${BELL}</span>`;
+    const auto = (p) => !isOpen(p) || !p.due_on ? "" : `<span class="ip-auto" role="img" title="Reminds you on the date" aria-label="Reminds you on the date">${BELL}</span>`;
     box.innerHTML = `<section class="ip" aria-label="Invoice plan">
       <div class="ip-head"><b>Invoice plan</b><span class="ip-sum">${sum}${plan.other_currency ? ` <span class="ip-other" title="Parts in another currency aren't counted in this total">· other currency</span>` : ""}</span></div>
       <div class="ip-rows">${parts.map((p) => `<div class="ip-row s-${esc(p.status)}">
@@ -114,7 +112,7 @@ function makeDialog(cls, html) {
   return { d, f: d.querySelector("form"), fail };
 }
 
-// Add a part, or edit one (label, amount, date, send by itself, note).
+// Add a part, or edit one (label, amount, date, note).
 function partDialog(sb, c, plan, part, { toast, onDone }) {
   const locked = !!part && !isOpen(part);   // it has an invoice request: the amount stays
   const cur = part?.currency || plan.currency;
@@ -126,12 +124,9 @@ function partDialog(sb, c, plan, part, { toast, onDone }) {
       <label>Invoice on <input name="due_on" type="date" value="${esc(part?.due_on ?? "")}"></label>
     </div>
     ${locked ? `<p class="ip-quiet">The amount is locked because this part has an invoice request.</p>` : ""}
-    <label class="ip-switch"><span>Send to finance by itself on the date</span><span class="switch"><input type="checkbox" name="auto"${part ? (part.auto_request ? " checked" : "") : " checked"}><span></span></span></label>
     <label>Note <textarea name="note" rows="2" maxlength="500">${esc(part?.note ?? "")}</textarea></label>
     <p class="small error ip-err" role="alert" hidden></p>
     <div class="actions"><button type="submit" value="ok" class="primary">${part ? "Save" : "Add part"}</button><button type="submit" value="cancel" formnovalidate>Cancel</button></div>`);
-  const sync = () => { f.auto.disabled = !f.due_on.value; };
-  f.due_on.addEventListener("input", sync); sync();
   let saving = false;
   f.onsubmit = async (e) => {
     if (e.submitter?.value !== "ok") return;
@@ -140,7 +135,7 @@ function partDialog(sb, c, plan, part, { toast, onDone }) {
     const amount = locked ? Number(part.amount) : num(f.amount.value);
     if (!(amount > 0)) { fail("Enter an amount more than 0."); return; }
     fail("");
-    const row = { label: f.label.value.trim() || null, due_on: f.due_on.value || null, auto_request: f.auto.checked, note: f.note.value.trim() || null };
+    const row = { label: f.label.value.trim() || null, due_on: f.due_on.value || null, auto_request: false, note: f.note.value.trim() || null };
     if (!locked) row.amount = amount;
     const btn = e.submitter; btn.disabled = true; saving = true;
     const { error } = part
