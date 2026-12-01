@@ -1,24 +1,25 @@
 import { createClient } from "./vendor/supabase.esm.js";
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "./config.js?v=20261201c";
-import { mountReport, renderWall, openPostModal, flag, regionName, ago, engagement, ICON, copyLink, pct, isYT, platformName } from "./report.js?v=20261201c";
-import { renderRoster } from "./roster.js?v=20261201c";
-import { renderDiscover } from "./discover.js?v=20261201c";
-import { renderAnalytics, drillTitle } from "./analytics.js?v=20261201c";
-import { renderTrending } from "./trending.js?v=20261201c";
-import { renderInvoices, requestInvoiceDialog, statusPill as invoicePill } from "./invoices.js?v=20261201c";
-import { mountMoneyFlags, vendorFormDialog } from "./money.js?v=20261201c";
-import { mountInvoicePlan, makePlan, previewSplit } from "./invoice-plan.js?v=20261201c";
-import { renderDecks, figmaReminder } from "./decks.js?v=20261201c";
-import { mountTodoInOS, unmountTodoInOS } from "./todo.js?v=20261201c";
-import { renderClients, loadClients, SHEET_COUNTRY, sheetMarket } from "./clients.js?v=20261201c";
-import { confirmDialog } from "./dialog.js?v=20261201c";
-import { mountCampaignChat, unmountCampaignChat, chatIcon } from "./chat.js?v=20261201c";
-import { splitPeople, renderCampaignPayouts, renderPayoutsHome } from "./payouts.js?v=20261201c";
-import { renderCampaignCreators } from "./creators.js?v=20261201c";
-import { duplicateCampaignDialog, mountWrapup, wrapupDue } from "./campaign-tools.js?v=20261201c";
-import { mountNotifications, unmountNotifications } from "./notify.js?v=20261201c";
-import { renderMyWork } from "./mywork.js?v=20261201c";
-import { INVOICING_ENTITIES, CLIENT_COUNTRIES, CLIENT_MARKETS, CAMPAIGN_TYPES, RELEASE_TYPES, LABEL_TYPES, STATUSES, statusLabel, normalisePO } from "./sheet-lists.js?v=20261201c";
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "./config.js?v=20261201f";
+import { mountReport, renderWall, openPostModal, flag, regionName, ago, engagement, ICON, copyLink, pct, isYT, platformName } from "./report.js?v=20261201f";
+import { renderRoster } from "./roster.js?v=20261201f";
+import { renderDiscover } from "./discover.js?v=20261201f";
+import { renderAnalytics, drillTitle } from "./analytics.js?v=20261201f";
+import { renderTrending } from "./trending.js?v=20261201f";
+import { renderInvoices, requestInvoiceDialog, statusPill as invoicePill } from "./invoices.js?v=20261201f";
+import { mountMoneyFlags, vendorFormDialog } from "./money.js?v=20261201f";
+import { mountInvoicePlan, makePlan, previewSplit } from "./invoice-plan.js?v=20261201f";
+import { renderDecks, figmaReminder } from "./decks.js?v=20261201f";
+import { mountTodoInOS, unmountTodoInOS } from "./todo.js?v=20261201f";
+import { renderClients, loadClients, SHEET_COUNTRY, sheetMarket } from "./clients.js?v=20261201f";
+import { confirmDialog } from "./dialog.js?v=20261201f";
+import { mountCampaignChat, unmountCampaignChat, chatIcon } from "./chat.js?v=20261201f";
+import { splitPeople, renderCampaignPayouts, renderPayoutsHome } from "./payouts.js?v=20261201f";
+import { renderCampaignCreators } from "./creators.js?v=20261201f";
+import { duplicateCampaignDialog, mountWrapup, wrapupDue } from "./campaign-tools.js?v=20261201f";
+import { mountNotifications, unmountNotifications } from "./notify.js?v=20261201f";
+import { renderMyWork } from "./mywork.js?v=20261201f";
+import { installInstant, loadKept, clearKept, markWrite } from "./instant.js?v=20261201f";
+import { INVOICING_ENTITIES, CLIENT_COUNTRIES, CLIENT_MARKETS, CAMPAIGN_TYPES, RELEASE_TYPES, LABEL_TYPES, STATUSES, statusLabel, normalisePO } from "./sheet-lists.js?v=20261201f";
 
 const sb = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 // Any write (or Edge Function call) means kept pages may be out of date, so they're dropped.
@@ -26,12 +27,32 @@ const sb = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
   const from = sb.from.bind(sb);
   sb.from = (t) => {
     const q = from(t);
-    for (const m of ["insert", "update", "upsert", "delete"]) { const f = q[m].bind(q); q[m] = (...a) => { pageCache.clear(); return f(...a); }; }
+    for (const m of ["insert", "update", "upsert", "delete"]) { const f = q[m].bind(q); q[m] = (...a) => { pageCache.clear(); markWrite(); return f(...a); }; }
     return q;
   };
   const invoke = sb.functions.invoke.bind(sb.functions);
   sb.functions.invoke = (...a) => { if (a[0] !== "share" || a[1]?.body?.action) pageCache.clear(); return invoke(...a); };
 }
+// Instant pages (instant.js): reads come back at once from what this browser kept, then refresh in the
+// background; if anything changed, the page is redrawn quietly where you are (not while you type or a
+// dialog is open).
+let staleTimer = null, lastInput = 0;
+document.addEventListener("input", () => { lastInput = Date.now(); }, true);
+installInstant(sb, {
+  onStale: () => {
+    clearTimeout(staleTimer);
+    const hash = location.hash;
+    staleTimer = setTimeout(function redraw() {
+      if (location.hash !== hash) return;
+      const busy = document.querySelector("dialog[open], .td-drawer.open, details[open].camp-menu") || Date.now() - lastInput < 4000
+        || (app.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName));
+      if (busy) { staleTimer = setTimeout(redraw, 3000); return; }
+      pageCache.delete(normHash(hash));
+      const y = window.scrollY;
+      route().then(() => requestAnimationFrame(() => window.scrollTo(0, y)));
+    }, 400);
+  },
+});
 const app = document.getElementById("app");
 const who = document.getElementById("who");
 let routeToken = 0; // the token of the page on screen; stale timers and fetches stop when it changes
@@ -1526,18 +1547,55 @@ function artistPictureDialog(name) {
   });
 }
 
+// The reads a campaign page makes, in one place so they can also be made ahead of time (prefetch):
+// instant.js keeps their answers, so a campaign opened later shows at once.
+const campaignReads = (id) => [
+  sb.from("campaign_summary").select("*").eq("id", id).maybeSingle(),
+  sb.from("campaign_markets").select("market,share_percent,amount").eq("campaign_id", id),
+  sb.from("posts").select("last_checked_at").eq("campaign_id", id).not("last_checked_at", "is", null).order("last_checked_at", { ascending: false }).limit(1),
+  sb.from("campaign_sheet_sync").select("*").eq("campaign_id", id).maybeSingle(),
+  sb.from("invoice_requests").select("id,ref,status,amount,currency,invoice_number,due_date,requested_at").eq("campaign_id", id).neq("status", "cancelled").order("requested_at", { ascending: false }),
+];
+const postsReads = (id) => [
+  fetchAll(() => sb.from("posts")
+    .select("id,folder_id,tiktok_video_id,url,caption,published_at,country_code,cover_path,status,created_at,boost_code,boost_code_updated_at,boost_code_by,sound:sounds(title),creator:creators(id,username,display_name,follower_count,is_verified,avatar_url,country_code,on_roster,platform)")
+    .eq("campaign_id", id).order("created_at", { ascending: false })),
+  sb.from("campaign_folders").select("id,name,market,position,hidden,created_at").eq("campaign_id", id).order("position").order("created_at"),
+  sb.from("campaign_folder_creators").select("id,folder_id,creator_id,created_at,creator:creators(id,username,display_name,follower_count,is_verified,avatar_url,country_code,on_roster,platform)").eq("campaign_id", id),
+  sb.from("share_links").select("id,token,folder_id").eq("campaign_id", id).eq("revoked", false).not("folder_id", "is", null),
+];
+const prefetched = new Set();
+function prefetchCampaign(id) {
+  if (!id || prefetched.has(id)) return;
+  prefetched.add(id);
+  Promise.all([...campaignReads(id), ...postsReads(id), sb.functions.invoke("share", { body: { campaign_id: id } })]).catch(() => prefetched.delete(id));
+}
+// A campaign starts loading as soon as the pointer rests on (or a finger touches) a row or link that opens it,
+// and the active ones are fetched while the browser is idle after sign-in.
+for (const ev of ["pointerover", "touchstart", "focusin"]) {
+  document.addEventListener(ev, (e) => {
+    const el = e.target.closest?.('a[href^="#/c/"], tr[data-id]');
+    const id = el && (el.dataset.id ?? (el.getAttribute("href").match(/^#\/c\/([0-9a-f-]{36})/) ?? [])[1]);
+    if (id && /^[0-9a-f-]{36}$/.test(id)) prefetchCampaign(id);
+  }, { passive: true });
+}
+let idlePrefetchDone = false;
+function prefetchActive() {
+  if (idlePrefetchDone) return;
+  idlePrefetchDone = true;
+  const later = window.requestIdleCallback ?? ((f) => setTimeout(f, 2000));
+  later(async () => {
+    const { data } = await sb.from("campaigns").select("id").eq("status", "active").order("updated_at", { ascending: false }).limit(12);
+    for (const r of data ?? []) { prefetchCampaign(r.id); await new Promise((res) => setTimeout(res, 400)); }
+  });
+}
+
 async function renderCampaign(token, id, tab = "report") {
   app.innerHTML = `<p class="muted pad">Loading campaign…</p>`;
-  const { data: c, error } = await sb.from("campaign_summary").select("*").eq("id", id).maybeSingle();
+  const [one, markets, latest, sync, invReqs] = await Promise.all(campaignReads(id));
+  const { data: c, error } = one;
   if (token !== routeToken) return;
   if (error || !c) { app.innerHTML = fail(error ?? "This campaign doesn't exist or was deleted."); return; }
-
-  const [markets, latest, sync, invReqs] = await Promise.all([
-    sb.from("campaign_markets").select("market,share_percent,amount").eq("campaign_id", id),
-    sb.from("posts").select("last_checked_at").eq("campaign_id", id).not("last_checked_at", "is", null).order("last_checked_at", { ascending: false }).limit(1),
-    sb.from("campaign_sheet_sync").select("*").eq("campaign_id", id).maybeSingle(),
-    sb.from("invoice_requests").select("id,ref,status,amount,currency,invoice_number,due_date,requested_at").eq("campaign_id", id).neq("status", "cancelled").order("requested_at", { ascending: false }),
-  ]);
   if (token !== routeToken) return;
   const all = await marketList();
   const mk = (markets.data ?? []).sort((a, b) => all.findIndex((x) => x.name === a.market) - all.findIndex((x) => x.name === b.market))
@@ -1912,14 +1970,10 @@ async function loadPosts(token, id, camp) {
   const el = document.getElementById("posts");
   let posts, folders, folderLinks = {}, fcs = [];
   try {
-    [posts, { data: folders }] = await Promise.all([
-      fetchAll(() => sb.from("posts")
-        .select("id,folder_id,tiktok_video_id,url,caption,published_at,country_code,cover_path,status,created_at,boost_code,boost_code_updated_at,boost_code_by,sound:sounds(title),creator:creators(id,username,display_name,follower_count,is_verified,avatar_url,country_code,on_roster,platform)")
-        .eq("campaign_id", id).order("created_at", { ascending: false })),
-      sb.from("campaign_folders").select("id,name,market,position,hidden,created_at").eq("campaign_id", id).order("position").order("created_at"),
-    ]);
-    fcs = (await sb.from("campaign_folder_creators").select("id,folder_id,creator_id,created_at,creator:creators(id,username,display_name,follower_count,is_verified,avatar_url,country_code,on_roster,platform)").eq("campaign_id", id)).data ?? [];
-    folderLinks = Object.fromEntries(((await sb.from("share_links").select("id,token,folder_id").eq("campaign_id", id).eq("revoked", false).not("folder_id", "is", null)).data ?? []).map((l) => [l.folder_id, l]));
+    let fcRes, linkRes;
+    [posts, { data: folders }, fcRes, linkRes] = await Promise.all(postsReads(id));
+    fcs = fcRes.data ?? [];
+    folderLinks = Object.fromEntries((linkRes.data ?? []).map((l) => [l.folder_id, l]));
   } catch (e) { el.innerHTML = fail(e); return; }
   if (token !== routeToken) return;
   folders = folders ?? [];
@@ -2541,6 +2595,7 @@ async function route() {
   // Personal to-do: floating button bottom-right, only for people the beta is switched on for (todo.js).
   mountTodoInOS(sb, user).catch(() => {});
   renderWho(user);
+  prefetchActive();
   mountNotifications(sb, user, { toast }).catch(() => {});   // the bell goes in just above #who
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   // The campaign chat belongs to one campaign page (Report or Payouts); anywhere else it closes.
@@ -2584,7 +2639,8 @@ window.addEventListener("hashchange", route);
 let lastUserId;
 sb.auth.onAuthStateChange((_event, session) => {
   const uid = session?.user?.id ?? null;
-  if (lastUserId !== undefined && uid !== lastUserId) { pageCache.clear(); teamOk = null; setTimeout(route, 0); }
+  if (lastUserId !== undefined && uid !== lastUserId) { pageCache.clear(); clearKept(); teamOk = null; setTimeout(async () => { if (uid) await loadKept(uid); route(); }, 0); }
   lastUserId = uid;
 });
-route();
+// Load what this browser kept for the signed-in person before the first page, so it opens at once.
+sb.auth.getSession().then(({ data }) => loadKept(data.session?.user?.id)).catch(() => {}).finally(route);
