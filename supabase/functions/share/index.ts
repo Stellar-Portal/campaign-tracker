@@ -14,7 +14,7 @@
 // There is deliberately no setting that could turn those on.
 //
 // Draft review (client links only, and only for campaigns with portal_client_review on):
-//   { drafts: true }                                  -> drafts Stellar approved that wait for the client, and past decisions
+//   { drafts: true }                                  -> drafts waiting for the client, and past decisions
 //   { draft_decide: id, decision: approve|changes, note } -> the client's answer, which the creator sees on their page
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
@@ -141,11 +141,12 @@ Deno.serve(async (req) => {
   const ids = scope.campaigns.map((c) => c.id);
 
   // Drafts the client reviews (client links only; campaigns with client review switched on; never hidden folders).
+  // A creator's draft goes straight to the client (status submitted; older drafts may say team_ok). The team can still answer too.
   const reviewIds = scope.mode === "client" ? scope.campaigns.filter((c: any) => c.portal_client_review).map((c) => c.id) : [];
   const draftScope = async () => {
     if (!reviewIds.length) return [];
-    let q = db.from("creator_drafts").select("id,campaign_id,folder_id,file_path,status,team_note,client_note,client_reviewed_at,created_at,creator:creators(username,display_name,avatar_url)")
-      .in("campaign_id", reviewIds).in("status", ["team_ok", "approved", "client_changes"]).order("created_at", { ascending: false }).limit(200);
+    let q = db.from("creator_drafts").select("id,campaign_id,folder_id,file_path,status,team_note,client_note,client_reviewed_at,created_at,slot:creator_slots(kind,number),creator:creators(username,display_name,avatar_url)")
+      .in("campaign_id", reviewIds).in("status", ["submitted", "team_ok", "approved", "client_changes"]).order("created_at", { ascending: false }).limit(200);
     if (scope.folder) q = q.eq("folder_id", scope.folder.id);
     const rows = (await q).data ?? [];
     const { data: hidden } = await db.from("campaign_folders").select("id").in("campaign_id", reviewIds).eq("hidden", true);
@@ -159,7 +160,8 @@ Deno.serve(async (req) => {
     const { data: fs } = rows.length ? await db.from("campaign_folders").select("id,name").in("id", [...new Set(rows.map((d) => d.folder_id).filter(Boolean))]) : { data: [] };
     const fname = Object.fromEntries((fs ?? []).map((f) => [f.id, f.name]));
     const song = Object.fromEntries(scope.campaigns.map((c) => [c.id, c.song]));
-    return json({ drafts: rows.map((d) => ({ id: d.id, song: song[d.campaign_id] ?? null, folder: d.folder_id ? fname[d.folder_id] ?? null : null, status: d.status,
+    return json({ drafts: rows.map((d) => ({ id: d.id, song: song[d.campaign_id] ?? null, folder: d.folder_id ? fname[d.folder_id] ?? null : null, status: d.status === "submitted" ? "team_ok" : d.status,
+      video_label: d.slot ? (d.slot.kind === "replacement" ? `Replacement ${d.slot.number}` : `Video ${d.slot.number}`) : null,
       stellar_note: d.team_note, client_note: d.client_note, decided_at: d.client_reviewed_at, sent_at: d.created_at, video: urlOf[d.file_path] ?? null,
       creator: d.creator ? { username: d.creator.username, name: d.creator.display_name, avatar: d.creator.avatar_url } : null })) });
   }
@@ -168,11 +170,11 @@ Deno.serve(async (req) => {
     const rows = await draftScope();
     const d = rows.find((x) => x.id === String(body.draft_decide));
     if (!d) return json({ error: "That draft isn't on this link." }, 404);
-    if (d.status !== "team_ok") return json({ error: "This draft was already answered." }, 409);
+    if (!["submitted", "team_ok"].includes(d.status)) return json({ error: "This draft was already answered." }, 409);
     const note = String(body.note ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 1000);
     const approve = body.decision === "approve";
     if (!approve && !note) return json({ error: "Tell the creator what to change." }, 400);
-    const { error } = await db.from("creator_drafts").update({ status: approve ? "approved" : "client_changes", client_note: note || null, client_reviewed_at: new Date().toISOString() }).eq("id", d.id).eq("status", "team_ok");
+    const { error } = await db.from("creator_drafts").update({ status: approve ? "approved" : "client_changes", client_note: note || null, client_reviewed_at: new Date().toISOString() }).eq("id", d.id).in("status", ["submitted", "team_ok"]);
     if (error) return json({ error: "Couldn't save. Please try again." }, 500);
     return json({ ok: true });
   }

@@ -1,8 +1,8 @@
 // Invoice plan: the parts a campaign's budget will be invoiced in (e.g. 6,000 = 3 × 2,000, monthly or upfront).
 // Shown as a card on the campaign page (team only; clients never see it). The database does the sums and the daily
 // job (06:15 UTC) either sends the request to finance by itself or reminds the campaign people.
-import { money } from "./money.js?v=20261126b";
-import { confirmDialog } from "./dialog.js?v=20261126b";
+import { money } from "./money.js?v=20261201a";
+import { confirmDialog } from "./dialog.js?v=20261201a";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const r2 = (v) => Math.round(v * 100) / 100;

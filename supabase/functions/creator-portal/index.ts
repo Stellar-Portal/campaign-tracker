@@ -2,11 +2,13 @@
 // One link per creator per folder (creator_portal_links). The token is the link id plus a signature
 // (private.portal_token), checked by public.creator_portal_check, so the team can copy it again any time.
 // Requests are rate-limited per hashed IP. No login.
-//   status {token}                              -> campaign, folder, brief, the creator's drafts and posted links
-//   upload_url {token, name, size, type}        -> signed upload link for one draft video (private "drafts" bucket)
-//   draft_done {token, path, name, size, type, note?, replaces?} -> records the uploaded draft
+// The page is a set of numbered boxes (creator_slots, see creator_slot_status): one per video on the creator's
+// payout row, plus replacement boxes the team adds. Each box takes one draft at a time, then one posted link.
+//   status {token}                              -> campaign, folder, brief and the boxes
+//   upload_url {token, slot, name, size, type}  -> signed upload link for one draft video (private "drafts" bucket)
+//   draft_done {token, slot, path, name, size, type, note?} -> records the uploaded draft in that box
 //   withdraw {token, draft_id}                  -> takes back a draft that hasn't been reviewed yet
-//   post_link {token, url}                      -> a posted TikTok/YouTube link goes into the campaign folder
+//   post_link {token, slot, url}                -> the box's posted link goes into the campaign folder (then the box locks)
 //   payment {token, legal_name, country, paypal_email, paypal_username?} -> saved on the roster card (only if empty)
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
@@ -24,7 +26,7 @@ const sha = async (t: string) => Array.from(new Uint8Array(await crypto.subtle.d
 const ipKey = async (req: Request) => sha("ip:" + ((req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "unknown"));
 const EMAIL = /^[^\s@<>()",;]+@[^\s@<>()",;]+\.[a-z]{2,}$/i;
 const clean = (v: unknown, max: number) => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
-const MAX_BYTES = 500 * 1024 * 1024, MAX_WAITING = 5;
+const MAX_BYTES = 500 * 1024 * 1024;
 const VIDEO = /^video\/(mp4|quicktime|webm|x-m4v|3gpp)$/;
 const EXT: Record<string, string> = { "video/mp4": "mp4", "video/quicktime": "mov", "video/webm": "webm", "video/x-m4v": "m4v", "video/3gpp": "3gp" };
 const LINK = /^https?:\/\/((www\.|m\.|vm\.|vt\.)?tiktok\.com|(www\.|m\.)?youtube\.com|youtu\.be)\//i;
@@ -47,24 +49,33 @@ Deno.serve(async (req) => {
     if (!camp || !cr) return json({ state: "gone" });
     const now = new Date().toISOString();
 
+    // One box of this link, as the view describes it (state: draft | review | redo | link | posted).
+    const slotOf = async (id: unknown) => {
+      const { data } = await db.from("creator_slot_status").select("*").eq("id", clean(id, 40)).eq("link_id", link.id).maybeSingle();
+      return data;
+    };
+
     if (body.action === "status") {
       await db.from("creator_portal_links").update({ last_seen_at: now }).eq("id", link.id);
       await db.from("creator_portal_links").update({ opened_at: now }).eq("id", link.id).is("opened_at", null);
-      const [{ data: drafts }, { data: posts }] = await Promise.all([
-        db.from("creator_drafts").select("id,file_name,status,team_note,client_note,creator_note,created_at,replaces_id").eq("link_id", link.id).neq("status", "withdrawn").order("created_at"),
-        db.from("creator_portal_posts").select("id,url,created_at,job_item_id").eq("link_id", link.id).order("created_at"),
-      ]);
-      const items = (posts ?? []).map((p) => p.job_item_id).filter(Boolean);
+      await db.rpc("creator_slots_ensure", { p_link: link.id });
+      const { data: slots } = await db.from("creator_slot_status").select("*").eq("link_id", link.id).eq("in_use", true);
+      const items = (slots ?? []).map((x) => x.job_item_id).filter(Boolean);
       const { data: ji } = items.length ? await db.from("link_job_items").select("id,status,error").in("id", items) : { data: [] };
       const jiBy = Object.fromEntries((ji ?? []).map((x) => [x.id, x]));
+      const order = (x: any) => (x.kind === "video" ? 0 : 1e6) + x.number;
       const masked = cr.paypal_email ? cr.paypal_email.replace(/^(.).*?(@.*)$/, "$1•••$2") : null;
       return json({
         state: "open",
         campaign: { artist: camp.artist, song: camp.song, brief: camp.portal_brief, drafts: camp.portal_drafts, client_review: camp.portal_client_review, finished: camp.status === "finished" },
         folder: folder?.name ?? null, handle: cr.username, platform: cr.platform,
         payment: { has: !!(cr.paypal_email || (cr.payout_method === "wise" && cr.wise_email)), paypal: masked },
-        drafts: drafts ?? [],
-        posts: (posts ?? []).map((p) => ({ url: p.url, created_at: p.created_at, status: jiBy[p.job_item_id]?.status ?? "pending", error: jiBy[p.job_item_id]?.error ?? null })),
+        slots: (slots ?? []).sort((x, y) => order(x) - order(y)).map((x) => ({
+          id: x.id, kind: x.kind, number: x.number, replaces: x.replaces_number, reason: x.reason, state: x.state, needs_draft: x.needs_draft,
+          reopened: x.reopened_at ? x.reopened_for : null,
+          draft: x.draft_id ? { id: x.draft_id, file_name: x.draft_file, status: x.draft_status, created_at: x.draft_at, creator_note: x.creator_note, team_note: x.team_note, client_note: x.client_note } : null,
+          post: x.post_id ? { url: x.post_url, created_at: x.post_at, status: jiBy[x.job_item_id]?.status ?? "pending", error: jiBy[x.job_item_id]?.error ?? null } : null,
+        })),
       });
     }
 
@@ -72,11 +83,11 @@ Deno.serve(async (req) => {
 
     if (body.action === "upload_url") {
       const type = clean(body.type, 40).toLowerCase(), size = Number(body.size);
-      if (!camp.portal_drafts) return json({ error: "This campaign doesn't need drafts: post your video and send the link below." }, 400);
+      const slot = await slotOf(body.slot);
+      if (!slot) return json({ error: "Choose which video this draft is for." }, 400);
+      if (!["draft", "redo"].includes(slot.state)) return json({ error: "This video doesn't need a draft right now." }, 400);
       if (!VIDEO.test(type)) return json({ error: "Please send a video file (MP4 or MOV)." }, 400);
       if (!(size > 0) || size > MAX_BYTES) return json({ error: "The video is too big. Please send one under 500 MB." }, 400);
-      const { count } = await db.from("creator_drafts").select("id", { count: "exact", head: true }).eq("link_id", link.id).in("status", ["submitted", "team_ok"]);
-      if ((count ?? 0) >= MAX_WAITING) return json({ error: `You already have ${MAX_WAITING} drafts waiting for review. Please wait for feedback first.` }, 400);
       const path = `${camp.id}/${link.id}/${crypto.randomUUID()}.${EXT[type]}`;
       const { data, error } = await db.storage.from("drafts").createSignedUploadUrl(path);
       if (error || !data) return json({ error: "Couldn't start the upload. Please try again." }, 500);
@@ -90,12 +101,12 @@ Deno.serve(async (req) => {
       const { data: found } = await db.storage.from("drafts").list(dir, { search: file, limit: 1 });
       if (!found?.some((f) => f.name === file)) return json({ error: "The upload didn't finish. Please try again." }, 400);
       if ((await db.from("creator_drafts").select("id").eq("file_path", path).maybeSingle()).data) return json({ ok: true });
-      let replaces: string | null = null;
-      if (body.replaces) {
-        const { data: old } = await db.from("creator_drafts").select("id,status").eq("id", clean(body.replaces, 40)).eq("link_id", link.id).maybeSingle();
-        if (old && ["changes", "client_changes"].includes(old.status)) { replaces = old.id; await db.from("creator_drafts").update({ status: "withdrawn" }).eq("id", old.id); }
-      }
+      const slot = await slotOf(body.slot);
+      if (!slot || !["draft", "redo"].includes(slot.state)) return json({ error: "This video doesn't need a draft right now." }, 400);
+      // A new version after changes keeps the old draft (and its feedback) as history.
+      const replaces: string | null = slot.state === "redo" ? slot.draft_id : null;
       const { error } = await db.from("creator_drafts").insert({
+        slot_id: slot.id,
         link_id: link.id, campaign_id: camp.id, folder_id: link.folder_id, creator_id: cr.id, file_path: path,
         file_name: clean(body.name, 160) || "video", size_bytes: Number(body.size) || null, mime: clean(body.type, 40) || null,
         creator_note: clean(body.note, 1000) || null, replaces_id: replaces,
@@ -115,17 +126,16 @@ Deno.serve(async (req) => {
     if (body.action === "post_link") {
       const url = clean(body.url, 500);
       if (!LINK.test(url)) return json({ error: "Please paste the link to your TikTok (or YouTube) video." }, 400);
-      if (camp.portal_drafts) {
-        const { count } = await db.from("creator_drafts").select("id", { count: "exact", head: true }).eq("link_id", link.id).eq("status", "approved");
-        if (!count) return json({ error: "Please wait until a draft is approved before you post." }, 400);
-      }
-      if ((await db.from("creator_portal_posts").select("id").eq("link_id", link.id).eq("url", url).maybeSingle()).data) return json({ ok: true });
-      const { count: sent } = await db.from("creator_portal_posts").select("id", { count: "exact", head: true }).eq("link_id", link.id);
-      if ((sent ?? 0) >= 30) return json({ error: "That's a lot of links. Please contact Stellar." }, 400);
+      const slot = await slotOf(body.slot);
+      if (!slot) return json({ error: "Choose which video this link is for." }, 400);
+      if (slot.state === "posted") return json({ error: "You already sent the link for this video. Contact Stellar to change it." }, 400);
+      if (slot.state !== "link") return json({ error: "Please wait until this video's draft is approved before you post." }, 400);
+      const { data: dup } = await db.from("creator_portal_posts").select("id,slot_id").eq("link_id", link.id).eq("url", url).neq("slot_id", slot.id).limit(1).maybeSingle();
+      if (dup) return json({ error: "You already sent this link for another video." }, 400);
       const { data: job, error: je } = await db.from("link_jobs").insert({ campaign_id: camp.id, folder_id: link.folder_id, submitted_by: `creator @${cr.username}` }).select("id").single();
       if (je || !job) return json({ error: "Couldn't send the link. Please try again." }, 500);
       const { data: item } = await db.from("link_job_items").insert({ job_id: job.id, url }).select("id").single();
-      await db.from("creator_portal_posts").insert({ link_id: link.id, campaign_id: camp.id, folder_id: link.folder_id, creator_id: cr.id, url, job_item_id: item?.id ?? null });
+      await db.from("creator_portal_posts").insert({ link_id: link.id, slot_id: slot.id, campaign_id: camp.id, folder_id: link.folder_id, creator_id: cr.id, url, job_item_id: item?.id ?? null });
       return json({ ok: true });
     }
 

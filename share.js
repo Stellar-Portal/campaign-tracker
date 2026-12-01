@@ -1,8 +1,8 @@
 // Client report: the page behind a "Share with client" link (share.html#t=<token>).
 // No login. The token in the link is checked by the `share` function, which returns only
 // what the link's settings allow, and never budgets or costs.
-import { SUPABASE_URL } from "./config.js?v=20261126b";
-import { mountReport, esc } from "./report.js?v=20261126b";
+import { SUPABASE_URL } from "./config.js?v=20261201a";
+import { mountReport, esc } from "./report.js?v=20261201a";
 
 const app = document.getElementById("app");
 const FN = `${SUPABASE_URL}/functions/v1/share`;
@@ -46,11 +46,11 @@ async function mountDrafts() {
   const label = { team_ok: ["wait", "Waiting for you"], approved: ["ok", "Approved"], client_changes: ["fix", "Changes asked"] };
   const day = (d) => new Date(d).toLocaleDateString(undefined, { day: "numeric", month: "short" });
   box.innerHTML = `<div class="cdr-in"><h2>Drafts${waiting.length ? ` <span class="cdr-n">${waiting.length} to review</span>` : ""}</h2>
-    <p class="muted">Creators' drafts that Stellar has checked. Approve them, or tell the creator what to change: they see your answer straight away.</p>
+    <p class="muted">Creators' drafts. Approve them, or tell the creator what to change: they see your answer straight away.</p>
     ${list.length ? `<div class="cdr-grid">${list.map((d) => { const [c, l] = label[d.status] ?? ["", d.status]; return `<article class="cdr-card">
       ${d.video ? `<video src="${esc(d.video)}" controls playsinline preload="metadata"></video>` : `<div class="cdr-novid">Video unavailable</div>`}
       <div class="cdr-body"><div class="cdr-h"><b>@${esc(d.creator?.username ?? "creator")}</b><span class="cdr-pill-s ${c}">${l}</span></div>
-      <div class="muted small">${[d.song, d.folder, `sent ${day(d.sent_at)}`].filter(Boolean).map(esc).join(" · ")}</div>
+      <div class="muted small">${[d.video_label, d.song, d.folder, `sent ${day(d.sent_at)}`].filter(Boolean).map(esc).join(" · ")}</div>
       ${d.stellar_note ? `<p class="cdr-note"><b>Stellar:</b> ${esc(d.stellar_note)}</p>` : ""}
       ${d.client_note ? `<p class="cdr-note you"><b>You:</b> ${esc(d.client_note)}</p>` : ""}
       ${d.status === "team_ok" ? `<form class="cdr-act" data-id="${esc(d.id)}"><textarea name="note" rows="2" maxlength="1000" placeholder="Feedback for the creator (needed if you ask for changes)" aria-label="Feedback for the creator"></textarea>

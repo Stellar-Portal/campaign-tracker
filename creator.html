@@ -65,6 +65,13 @@
     .bar { height: 8px; border-radius: 999px; background: #f0f0f5; overflow: hidden; margin: 8px 0; }
     .bar i { display: block; height: 100%; width: 0; background: var(--blue); transition: width .2s; }
     .inline { display: flex; gap: 8px; } .inline input { margin-top: 0; } .inline button { width: auto; margin: 0; padding: 12px 18px; flex: none; }
+    .box .drop { margin: 10px 0 8px; padding: 14px; }
+    .box .inline { margin-top: 10px; }
+    .box .muted { margin-top: 6px; }
+    .box.posted { background: #fafafc; }
+    label.slim { margin: 0; font-weight: 600; font-size: 12px; } label.slim textarea { min-height: 0; padding: 8px 12px; font-size: 14px; }
+    .ellip { overflow-wrap: anywhere; }
+    .up { margin-top: 8px; }
     .locked { color: var(--muted); font-size: 14px; background: #f5f5f7; border-radius: 12px; padding: 12px 14px; }
   </style>
 </head>
@@ -73,6 +80,6 @@
     <img class="wm" src="assets/stellar-white.png" alt="Stellar">
     <div class="card" id="card" aria-live="polite"><p class="sub" style="margin:0">Loading…</p></div>
   </main>
-  <script type="module" src="creator.js?v=20261126b"></script>
+  <script type="module" src="creator.js?v=20261201a"></script>
 </body>
 </html>

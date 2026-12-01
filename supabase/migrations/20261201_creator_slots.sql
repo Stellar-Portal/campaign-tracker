@@ -1,0 +1,24 @@
+-- Creator page boxes (Sam, 2026-12-01). Applied through the Supabase tools as "creator_slots" and
+-- "creator_portal_links_for_fix", plus the follow-ups below. The live database is the truth.
+-- One box per video on the creator's payout row (payout_rows.videos for that creator on the campaign), plus
+-- replacement boxes the team adds for videos that didn't perform. A box takes one draft at a time (locked
+-- while reviewed; open again when changes are asked), then exactly one posted link (locked once sent).
+-- The team can reopen a box for a new draft or a new link (reopened_at / reopened_for): anything sent before
+-- that moment no longer counts for the box.
+--
+-- Objects:
+--   table public.creator_slots (link_id, campaign_id, creator_id, kind video|replacement, number, replaces_slot_id,
+--         needs_draft (null = campaign's portal_drafts), reason, reopened_at, reopened_for draft|link, reopened_by)
+--         RLS: team select / insert / update. No delete.
+--   creator_drafts.slot_id, creator_portal_posts.slot_id
+--   private.creator_video_count(campaign, creator)  = sum of payout_rows.videos (at least 1)
+--   public.creator_slots_ensure(link)   service role only (creator-portal) and via creator_portal_links_for
+--   public.creator_slots_refresh(campaign)  team: ensure boxes for every link of a campaign (Creators tab)
+--   view public.creator_slot_status (security invoker): state draft | review | redo | link | posted, the box's
+--         current draft (newest not withdrawn and not replaced) and post, in_use (hides extra boxes when the
+--         payout videos went down and nothing was sent)
+--   public.creator_portal_links_for: fixed "folder_id is ambiguous" (on conflict on constraint …) and now
+--         makes the boxes too.
+-- Client review: with portal_client_review on, a creator's draft (status submitted) goes straight to the
+-- client's link (share function); the team can still approve or ask for changes on the Creators tab.
+-- See the live definitions with pg_get_functiondef / pg_get_viewdef.

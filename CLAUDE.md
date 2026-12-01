@@ -52,7 +52,7 @@ Sam asked: keep these until he asks to solve them, and **list them every time he
 12. **Clients leftovers** for Sam to sort (Atlantic/Virgin duplicates, Warner APAC vs China HK, test company "fghjkl", JG Music).
 13. **PayPal go-live** (built, sending OFF; Sam's OK, then Sam sends the first small real payment).
 14. **Money flow phases 2–4** (on hold / didn't run + credit notes, Monday DRI email, quarterly check).
-15. **Perfect the creator link flow** (Sam, 2026-12-01): the personal link is THE way drafts and posted links come in (draft → team/client review → approved → creator posts the link → lands in the dashboard by itself). Still: a real upload test, tie each posted link to its approved draft and the agreed number of videos, tell the creator when a draft is approved or needs changes, when to delete draft videos.
+15. **Creator link flow** (Sam, 2026-12-01): numbered boxes per video built 2026-12-01 (draft → review by Stellar or the client → one link per box → locked; team can reopen a box or add a replacement). Still: a real upload test, when to delete draft videos, and Instagram links (process-links only reads TikTok/YouTube).
 16. **Declutter the whole OS** (fewer helper notes, clearer pages; page by page with Sam's OK).
 17. **Analytics on real money** (payouts and invoice requests instead of the sheet's typed numbers, plus a quarter view).
 
