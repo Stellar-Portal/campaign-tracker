@@ -4,8 +4,8 @@
 // again) → approved → send that video's posted link (it lands in the campaign folder in Stellar OS) → locked.
 // Then payment details if missing.
 // Talks only to the `creator-portal` function; draft videos upload straight to private storage with a signed link.
-import { SUPABASE_URL } from "./config.js?v=20261201a";
-import { COUNTRIES as countries } from "./countries.js?v=20261201a";
+import { SUPABASE_URL } from "./config.js?v=20261201b";
+import { COUNTRIES as countries } from "./countries.js?v=20261201b";
 
 const FN = `${SUPABASE_URL}/functions/v1/creator-portal`;
 const card = document.getElementById("card");
@@ -36,57 +36,48 @@ async function load() {
 }
 
 // The page is one box per video. Each box: send a draft → wait for approval → send the posted link → locked.
-const titleOf = (x) => x.kind === "replacement" ? `Replacement video${x.replaces ? ` (instead of video ${x.replaces})` : ""}` : `Video ${x.number}`;
+const titleOf = (x) => x.kind === "replacement" ? `Extra video${x.replaces ? ` (for video ${x.replaces})` : ""}` : `Video ${x.number}`;
 function draw() {
   const c = st.campaign, slots = st.slots ?? [];
-  const videos = slots.filter((x) => x.kind === "video"), posted = slots.filter((x) => x.state === "posted").length;
-  const approved = slots.filter((x) => ["link", "posted"].includes(x.state)).length;
-  const steps = [
-    ...(c.drafts ? [[`Drafts approved ${approved}/${slots.length}`, approved === slots.length]] : []),
-    [`Videos posted ${posted}/${slots.length}`, posted === slots.length],
-    ["Payment details", st.payment.has],
-  ];
-  const next = steps.findIndex(([, done]) => !done);
+  const posted = slots.filter((x) => x.state === "posted").length, pct = slots.length ? Math.round((posted / slots.length) * 100) : 0;
   card.innerHTML = `
     <h1>Hi @${esc(st.handle)}</h1>
-    <p class="sub">${esc(c.artist)}${c.song ? ` – ${esc(c.song)}` : ""}${st.folder ? ` · ${esc(st.folder)}` : ""}. ${videos.length === 1 ? "Your video" : `Your ${videos.length} videos`} for this campaign ${c.drafts ? "go through this page: send each draft, and once it's approved, post it and send the link." : "go through this page: post each video and send its link."} Keep the link.</p>
-    <div class="steps">${steps.map(([s, done], i) => `<span class="${done ? "ok" : i === next ? "on" : ""}">${done ? "✓ " : ""}${s}</span>`).join("")}</div>
-    ${c.brief ? `<div class="brief">${esc(c.brief)}</div>` : ""}
-    ${c.finished ? `<p class="locked">This campaign is finished. Thank you!</p>` : ""}
-    <h2>Your videos</h2>
-    ${slots.map(boxHtml).join("")}
+    <p class="sub">${esc(c.artist)}${c.song ? ` – ${esc(c.song)}` : ""}${st.folder ? ` · ${esc(st.folder)}` : ""}</p>
+    <div class="prog"><div class="prog-t"><span>${posted} of ${slots.length} video${slots.length === 1 ? "" : "s"} posted</span>${c.finished ? `<span>Finished</span>` : ""}</div><div class="bar"><i style="width:${pct}%"></i></div></div>
+    ${c.brief ? `<details class="brief"${posted ? "" : " open"}><summary>Brief</summary><div>${esc(c.brief)}</div></details>` : ""}
+    <div class="boxes">${slots.map(boxHtml).join("")}</div>
     <p class="err" id="d-err" role="alert"></p>
-
-    <h2>How you get paid</h2>
-    ${st.payment.has ? `<p class="locked">✓ We have your payment details${st.payment.paypal ? ` (PayPal ${esc(st.payment.paypal)})` : ""}. To change them, contact Stellar.</p>` : payForm()}
-
-    <p class="fine">Stellar keeps your drafts only for this campaign. <a href="privacy.html" target="_blank" rel="noopener">Privacy policy</a></p>`;
+    ${st.payment.has ? `<p class="paid">✓ Payment details saved${st.payment.paypal ? ` · PayPal ${esc(st.payment.paypal)}` : ""}</p>` : `<h2>How you get paid</h2>${payForm()}`}
+    <p class="fine">${c.drafts ? "Send each draft here. Once it's approved, post it and paste the link in the same box." : "Post each video and paste its link in its box."} Stellar keeps your drafts only for this campaign. <a href="privacy.html" target="_blank" rel="noopener">Privacy</a></p>`;
   bind();
 }
 function boxHtml(x) {
   const c = st.campaign, d = x.draft, open = !c.finished;
-  const who = c.client_review ? "Stellar and the client" : "Stellar";
-  let pill, body = "";
-  const notes = d ? `${d.team_note ? `<div class="note"><b>Stellar:</b> ${esc(d.team_note)}</div>` : ""}${d.client_note ? `<div class="note client"><b>The client:</b> ${esc(d.client_note)}</div>` : ""}` : "";
-  const drop = (label) => open ? `<label class="drop">${label}<input type="file" accept="video/*" data-slot="${esc(x.id)}"></label>
-    <label class="slim">Note for Stellar <span class="hint">Optional</span><textarea data-note="${esc(x.id)}" rows="1" maxlength="1000" placeholder="Anything we should know?"></textarea></label>
+  const num = x.state === "posted" ? "✓" : x.kind === "replacement" ? "+" : x.number;
+  let pill, line = "", act = "";
+  const fb = d ? [d.team_note && `<div class="note"><b>Stellar:</b> ${esc(d.team_note)}</div>`, d.client_note && `<div class="note client"><b>Client:</b> ${esc(d.client_note)}</div>`].filter(Boolean).join("") : "";
+  const upload = (label) => open ? `<div class="acts"><label class="btn-o">${label}<input type="file" accept="video/*" data-slot="${esc(x.id)}"></label>
+    <button type="button" class="linkbtn" data-addnote="${esc(x.id)}">Add a note</button></div>
+    <textarea data-note="${esc(x.id)}" rows="2" maxlength="1000" placeholder="Note for Stellar" hidden></textarea>
     <div class="up" data-up="${esc(x.id)}" hidden><div class="muted"></div><div class="bar"><i></i></div></div>` : "";
-  if (x.state === "draft") { pill = ["", x.reopened === "draft" ? "Send a new draft" : "Send your draft"]; body = drop("＋ Send the draft video"); }
+  if (x.state === "draft") { pill = ["", "To do"]; act = upload(x.reopened === "draft" ? "Upload a new draft" : "Upload draft"); }
   else if (x.state === "review") {
-    pill = ["wait", c.client_review ? "Waiting for approval" : "Waiting for review"];
-    body = `<div class="muted">${esc(d.file_name)} · sent ${day(d.created_at)}. ${esc(who)} will check it: the answer shows up here.</div>
-      ${d.status === "submitted" && open ? `<button type="button" class="linkbtn" data-withdraw="${esc(d.id)}">Take it back</button>` : ""}`;
-  } else if (x.state === "redo") { pill = ["fix", "Changes needed"]; body = notes + drop("＋ Send a new version"); }
+    pill = ["wait", "In review"];
+    line = `Sent ${day(d.created_at)}`;
+    if (d.status === "submitted" && open) act = `<button type="button" class="linkbtn" data-withdraw="${esc(d.id)}">Take it back</button>`;
+  } else if (x.state === "redo") { pill = ["fix", "Changes needed"]; act = fb + upload("Upload new version"); }
   else if (x.state === "link") {
-    pill = ["ok", x.needs_draft ? "Approved: post it" : "Post it"];
-    body = (x.needs_draft ? notes : "") + (open ? `<form class="inline pf" data-slot="${esc(x.id)}" novalidate><input name="url" type="url" inputmode="url" placeholder="Paste the link of this video" aria-label="Link to ${esc(titleOf(x))}"><button type="submit">Send</button></form>` : "");
+    pill = ["ok", x.needs_draft ? "Approved" : "Ready to post"];
+    act = (x.needs_draft ? fb : "") + (open ? `<form class="inline pf" data-slot="${esc(x.id)}" novalidate><input name="url" type="url" inputmode="url" placeholder="Paste your video link" aria-label="Link to ${esc(titleOf(x))}"><button type="submit">Send</button></form>` : "");
   } else {
     const p = x.post;
-    pill = p.status === "done" ? ["ok", "Sent ✓"] : p.status === "failed" ? ["bad", "Couldn't add it"] : ["wait", "Checking…"];
-    body = `<div class="muted ellip">${esc(p.url.replace(/^https?:\/\/(www\.)?/, ""))}</div>${p.status === "failed" && p.error ? `<div class="note">${esc(p.error)}</div>` : ""}<div class="muted">Locked. To change it, contact Stellar.</div>`;
+    pill = p.status === "failed" ? ["bad", "Couldn't add it"] : p.status === "done" ? ["ok", "Posted"] : ["wait", "Checking"];
+    line = esc(p.url.replace(/^https?:\/\/(www\.)?/, ""));
+    if (p.status === "failed" && p.error) act = `<div class="note">${esc(p.error)}</div>`;
   }
-  return `<div class="item box ${x.state}"><div class="item-h"><b>${esc(titleOf(x))}</b><span class="pill ${pill[0]}">${pill[1]}</span></div>
-    ${x.kind === "replacement" && x.reason ? `<div class="muted">${esc(x.reason)}</div>` : ""}${body}</div>`;
+  return `<section class="box ${x.state}"><div class="box-h"><span class="num">${num}</span>
+    <div class="box-t"><b>${esc(titleOf(x))}</b>${line ? `<span class="muted u">${line}</span>` : x.kind === "replacement" && x.reason ? `<span class="muted">${esc(x.reason)}</span>` : ""}</div>
+    <span class="pill ${pill[0]}">${pill[1]}</span></div>${act ? `<div class="box-b">${act}</div>` : ""}</section>`;
 }
 function postPill(p) {
   if (p.status === "done") return `<span class="pill ok">Added ✓</span>`;
@@ -137,6 +128,7 @@ async function sendDraft(slot, file) {
 }
 
 function bind() {
+  card.querySelectorAll("[data-addnote]").forEach((b) => (b.onclick = () => { const t = card.querySelector(`[data-note="${b.dataset.addnote}"]`); t.hidden = false; t.focus(); b.remove(); }));
   card.querySelectorAll("input[type=file][data-slot]").forEach((i) => i.addEventListener("change", (e) => sendDraft(i.dataset.slot, e.target.files[0])));
   card.querySelectorAll("[data-withdraw]").forEach((b) => (b.onclick = async () => {
     b.disabled = true;

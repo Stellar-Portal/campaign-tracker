@@ -65,13 +65,31 @@
     .bar { height: 8px; border-radius: 999px; background: #f0f0f5; overflow: hidden; margin: 8px 0; }
     .bar i { display: block; height: 100%; width: 0; background: var(--blue); transition: width .2s; }
     .inline { display: flex; gap: 8px; } .inline input { margin-top: 0; } .inline button { width: auto; margin: 0; padding: 12px 18px; flex: none; }
-    .box .drop { margin: 10px 0 8px; padding: 14px; }
-    .box .inline { margin-top: 10px; }
-    .box .muted { margin-top: 6px; }
-    .box.posted { background: #fafafc; }
-    label.slim { margin: 0; font-weight: 600; font-size: 12px; } label.slim textarea { min-height: 0; padding: 8px 12px; font-size: 14px; }
+    .prog { margin: 4px 0 18px; } .prog-t { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; color: var(--muted); }
+    .prog .bar { height: 6px; margin: 8px 0 0; } .prog .bar i { background: #1a7f37; }
+    details.brief { padding: 0; } details.brief summary { cursor: pointer; padding: 12px 16px; font-weight: 600; font-size: 13px; list-style: none; }
+    details.brief summary::-webkit-details-marker { display: none; } details.brief summary::after { content: "Show"; float: right; color: var(--blue); font-weight: 600; }
+    details.brief[open] summary::after { content: "Hide"; } details.brief > div { padding: 0 16px 14px; }
+    .boxes { display: flex; flex-direction: column; gap: 8px; margin-top: 18px; }
+    .box { border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; }
+    .box.posted { background: #fafafc; border-color: transparent; }
+    .box-h { display: flex; align-items: center; gap: 12px; }
+    .num { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700; background: #f0f0f5; color: var(--muted); }
+    .box.posted .num { background: #1a7f37; color: #fff; } .box.link .num, .box.redo .num { background: rgba(6,38,199,.1); color: var(--blue); }
+    .box-t { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 14px; }
+    .box-t .muted { margin-top: 1px; font-size: 12px; } .box-t .u { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .box-b { margin: 10px 0 0 42px; }
+    .box-b .note { margin: 0 0 8px; }
+    .acts { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+    .btn-o { position: relative; display: inline-block; margin: 0; padding: 9px 16px; border-radius: 999px; border: 1.5px solid var(--blue); color: var(--blue); font-size: 14px; font-weight: 600; cursor: pointer; }
+    .btn-o input { position: absolute; width: 1px; height: 1px; opacity: 0; } .btn-o:focus-within { outline: 2px solid var(--blue); outline-offset: 2px; }
+    .box-b textarea { min-height: 0; margin-top: 8px; font-size: 14px; padding: 8px 12px; }
+    .box-b .inline input { padding: 10px 12px; font-size: 15px; } .box-b .inline button { padding: 10px 16px; font-size: 15px; }
+    .box-b .linkbtn { margin: 0; }
+    .paid { margin: 22px 0 0; font-size: 14px; color: #1a7f37; font-weight: 600; }
     .ellip { overflow-wrap: anywhere; }
     .up { margin-top: 8px; }
+    @media (max-width: 520px) { .box-b { margin-left: 0; } }
     .locked { color: var(--muted); font-size: 14px; background: #f5f5f7; border-radius: 12px; padding: 12px 14px; }
   </style>
 </head>
@@ -80,6 +98,6 @@
     <img class="wm" src="assets/stellar-white.png" alt="Stellar">
     <div class="card" id="card" aria-live="polite"><p class="sub" style="margin:0">Loading…</p></div>
   </main>
-  <script type="module" src="creator.js?v=20261201a"></script>
+  <script type="module" src="creator.js?v=20261201b"></script>
 </body>
 </html>
