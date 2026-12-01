@@ -4,7 +4,7 @@
 // one posted link per box (it lands in that folder) → locked. Here the team unlocks boxes and adds
 // replacement boxes for videos that didn't perform. Messages open in the team's own apps
 // (WhatsApp, Instagram, TikTok, email) with the text ready: nothing is sent or stored by the OS.
-import { esc } from "./report.js?v=20261201b";
+import { esc } from "./report.js?v=20261201c";
 
 const day = (d) => (d ? new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "");
 const handleOf = (c) => String(c?.username ?? "").replace(/^@/, "");

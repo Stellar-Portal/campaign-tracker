@@ -1,4 +1,4 @@
-import { confirmDialog } from "./dialog.js?v=20261201b";
+import { confirmDialog } from "./dialog.js?v=20261201c";
 // The report: one module used in two places.
 // - share.html (a client with a link): what the link's settings allow.
 // - the team dashboard (#/report/<artist>): the same view with everything on, plus "remove".
@@ -611,10 +611,25 @@ export function mountReport(root, api) {
   const ctx = { mode: api.mode, covers: {}, loadCovers: api.loadCovers, postDaily: api.postDaily, remove: api.remove, saveBoost: api.saveBoost, loadBoost: api.loadBoost, onRemoved: null, songOf: null, showCountry: true };
   let S = {};
 
-  (async () => {
-    root.innerHTML = `<p class="muted pad">Loading the report…</p>`;
+  // Never leave the page on "Loading…": after 12 s offer a retry, and show any error instead of hanging.
+  const start = async () => {
+    root.innerHTML = `<p class="muted pad" id="rep-wait">Loading the report…</p>`;
+    const slow = setTimeout(() => {
+      const w = root.querySelector("#rep-wait");
+      if (w) { w.innerHTML = `Still loading: this is taking longer than usual. <button type="button" class="link-btn" id="rep-retry">Try again</button>`; w.querySelector("#rep-retry").onclick = start; }
+    }, 12000);
     try { data = await api.load(); }
-    catch (e) { api.onError?.(e); return; }
+    catch (e) { clearTimeout(slow); api.onError?.(e); return; }
+    clearTimeout(slow);
+    try { show(); }
+    catch (e) {
+      console.error("report", e);
+      root.innerHTML = `<p class="muted pad">Couldn't show the report (${esc(e?.message ?? "unknown error")}). <button type="button" class="link-btn" id="rep-retry">Try again</button></p>`;
+      root.querySelector("#rep-retry").onclick = start;
+    }
+  };
+  start();
+  function show() {
     S = { overview: true, overview_chart: true, sounds: true, songs: true, songs_chart: true, countries: true, countries_chart: true, posts: true, posts_country_filter: true, show_country: true, show_followers: true, folders: true, ...(data.settings ?? {}) };
     // Same rules the server applies, so the page never offers a view whose data was withheld.
     if (!S.show_country) { S.countries = false; S.posts_country_filter = false; }
@@ -625,7 +640,7 @@ export function mountReport(root, api) {
     Object.assign(ctx.covers, data.covers ?? {});
     prepare();
     render();
-  })();
+  }
 
   function prepare() {
     const rows = data.series ?? [];
