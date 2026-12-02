@@ -5,10 +5,10 @@
 // whose "Invoicing Entity" is its name or another spelling.
 // Routes: #/clients (companies), #/clients/co/<company id>, #/clients/<client id> (team). Team only; the client-facing
 // share function never reads these tables.
-import { confirmDialog } from "./dialog.js?v=20261202c";
-import { esc, flag, regionName } from "./report.js?v=20261202c";
-import { statusPill } from "./invoices.js?v=20261202c";
-import { statusLabel } from "./sheet-lists.js?v=20261202c";
+import { confirmDialog } from "./dialog.js?v=20261202d";
+import { esc, flag, regionName } from "./report.js?v=20261202d";
+import { statusPill } from "./invoices.js?v=20261202d";
+import { statusLabel } from "./sheet-lists.js?v=20261202d";
 
 export const MARKETS = ["West", "Central", "East"];
 const TYPES = ["Major", "Indie", "Other"];

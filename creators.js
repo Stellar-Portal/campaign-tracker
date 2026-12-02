@@ -4,7 +4,7 @@
 // one posted link per box (it lands in that folder) → locked. Here the team unlocks boxes and adds
 // replacement boxes for videos that didn't perform. Messages open in the team's own apps
 // (WhatsApp, Instagram, TikTok, email) with the text ready: nothing is sent or stored by the OS.
-import { esc } from "./report.js?v=20261202c";
+import { esc } from "./report.js?v=20261202d";
 
 const day = (d) => (d ? new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "");
 const handleOf = (c) => String(c?.username ?? "").replace(/^@/, "");
@@ -33,7 +33,7 @@ export async function renderCampaignCreators(el, sb, { campaign, toast, isCurren
     sb.from("campaign_folder_creators").select("creator_id,folder_id").eq("campaign_id", cid),
     sb.from("creator_portal_links").select("id,folder_id,creator_id,opened_at,last_seen_at,revoked_at").eq("campaign_id", cid),
     sb.from("posts").select("creator_id,folder_id").eq("campaign_id", cid).not("creator_id", "is", null),
-    sb.from("creator_drafts").select("id,slot_id,link_id,folder_id,creator_id,file_path,file_name,size_bytes,status,creator_note,team_note,client_note,reviewed_by,reviewed_at,client_reviewed_at,created_at").eq("campaign_id", cid).neq("status", "withdrawn").order("created_at", { ascending: false }),
+    sb.from("creator_drafts").select("id,slot_id,link_id,folder_id,creator_id,file_path,file_deleted_at,file_name,size_bytes,status,creator_note,team_note,client_note,reviewed_by,reviewed_at,client_reviewed_at,created_at").eq("campaign_id", cid).neq("status", "withdrawn").order("created_at", { ascending: false }),
   ]);
   if (!isCurrent()) return;
   const err = campRes.error ?? draftRes.error ?? linkRes.error;
@@ -138,7 +138,8 @@ export async function renderCampaignCreators(el, sb, { campaign, toast, isCurren
       return ds.length ? `<h3 class="crx-g">${title} <span class="muted small">${ds.length}</span></h3><div class="crx-grid">${ds.map(draftCard).join("")}</div>` : "";
     }).join("");
     // Signed links to watch the videos (team only, 1 hour).
-    const { data: signed } = await sb.storage.from("drafts").createSignedUrls(drafts.map((d) => d.file_path), 3600);
+    const live = drafts.filter((d) => !d.file_deleted_at);
+    const { data: signed } = live.length ? await sb.storage.from("drafts").createSignedUrls(live.map((d) => d.file_path), 3600) : { data: [] };
     if (!isCurrent()) return;
     for (const s of signed ?? []) {
       const d = drafts.find((x) => x.file_path === s.path);
@@ -150,7 +151,7 @@ export async function renderCampaignCreators(el, sb, { campaign, toast, isCurren
     const cr = creatorBy[d.creator_id] ?? {};
     const [cls, label] = waiting(d) && camp.portal_client_review ? STATUS.team_ok : STATUS[d.status] ?? ["", d.status];
     const sl = d.slot_id ? slotById[d.slot_id] : null;
-    return `<article class="crx-card"><video data-v="${esc(d.id)}" controls playsinline preload="metadata"></video>
+    return `<article class="crx-card">${d.file_deleted_at ? `<div class="crx-novid small muted">Video deleted once the link was posted</div>` : `<video data-v="${esc(d.id)}" controls playsinline preload="metadata"></video>`}
       <div class="crx-body"><div class="crx-ch"><b>@${esc(handleOf(cr))}</b><span class="crx-pill ${cls}">${label}</span></div>
       <div class="muted small">${[sl ? boxTitle(sl) : null, d.folder_id ? folderName[d.folder_id] : null, `sent ${day(d.created_at)}`, d.size_bytes ? `${Math.round(d.size_bytes / 1048576)} MB` : null].filter(Boolean).map(esc).join(" · ")}</div>
       ${d.creator_note ? `<p class="crx-note"><b>Creator:</b> ${esc(d.creator_note)}</p>` : ""}

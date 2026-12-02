@@ -8,7 +8,8 @@
 //   upload_url {token, slot, name, size, type}  -> signed upload link for one draft video (private "drafts" bucket)
 //   draft_done {token, slot, path, name, size, type, note?} -> records the uploaded draft in that box
 //   withdraw {token, draft_id}                  -> takes back a draft that hasn't been reviewed yet
-//   post_link {token, slot, url}                -> the box's posted link goes into the campaign folder (then the box locks)
+//   post_link {token, slot, url}                -> the box's posted link goes into the campaign folder (then the box locks;
+//                                                 the box's draft videos are deleted from storage)
 //   payment {token, legal_name, country, paypal_email, paypal_username?} -> saved on the roster card (only if empty)
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
@@ -136,6 +137,13 @@ Deno.serve(async (req) => {
       if (je || !job) return json({ error: "Couldn't send the link. Please try again." }, 500);
       const { data: item } = await db.from("link_job_items").insert({ job_id: job.id, url }).select("id").single();
       await db.from("creator_portal_posts").insert({ link_id: link.id, slot_id: slot.id, campaign_id: camp.id, folder_id: link.folder_id, creator_id: cr.id, url, job_item_id: item?.id ?? null });
+      // Sam, 2026-12-02: once a video is posted its drafts aren't needed, so the box's draft files are deleted
+      // (they show the creator). The draft rows stay as history with file_deleted_at set.
+      const { data: old } = await db.from("creator_drafts").select("id,file_path").eq("slot_id", slot.id).is("file_deleted_at", null);
+      if (old?.length) {
+        const { error: re } = await db.storage.from("drafts").remove(old.map((d) => d.file_path));
+        if (!re) await db.from("creator_drafts").update({ file_deleted_at: new Date().toISOString() }).in("id", old.map((d) => d.id));
+      }
       return json({ ok: true });
     }
 

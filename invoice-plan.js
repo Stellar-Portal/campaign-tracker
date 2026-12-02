@@ -2,8 +2,8 @@
 // Shown as a card on the campaign page (team only; clients never see it). The database does the sums and the daily
 // job (06:15 UTC) reminds the campaign people when a part is due. Nothing goes to finance by itself (Sam, 2026-12-01:
 // Søren must never get an automatic request that may be wrong); a person checks it and clicks "Request now".
-import { money } from "./money.js?v=20261202c";
-import { confirmDialog } from "./dialog.js?v=20261202c";
+import { money } from "./money.js?v=20261202d";
+import { confirmDialog } from "./dialog.js?v=20261202d";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const r2 = (v) => Math.round(v * 100) / 100;

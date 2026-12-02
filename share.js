@@ -1,8 +1,8 @@
 // Client report: the page behind a "Share with client" link (share.html#t=<token>).
 // No login. The token in the link is checked by the `share` function, which returns only
 // what the link's settings allow, and never budgets or costs.
-import { SUPABASE_URL } from "./config.js?v=20261202c";
-import { mountReport, esc } from "./report.js?v=20261202c";
+import { SUPABASE_URL } from "./config.js?v=20261202d";
+import { mountReport, esc } from "./report.js?v=20261202d";
 
 const app = document.getElementById("app");
 const FN = `${SUPABASE_URL}/functions/v1/share`;
@@ -48,7 +48,7 @@ async function mountDrafts() {
   box.innerHTML = `<div class="cdr-in"><h2>Drafts${waiting.length ? ` <span class="cdr-n">${waiting.length} to review</span>` : ""}</h2>
     <p class="muted">Creators' drafts. Approve them, or tell the creator what to change: they see your answer straight away.</p>
     ${list.length ? `<div class="cdr-grid">${list.map((d) => { const [c, l] = label[d.status] ?? ["", d.status]; return `<article class="cdr-card">
-      ${d.video ? `<video src="${esc(d.video)}" controls playsinline preload="metadata"></video>` : `<div class="cdr-novid">Video unavailable</div>`}
+      ${d.video ? `<video src="${esc(d.video)}" controls playsinline preload="metadata"></video>` : `<div class="cdr-novid">Video no longer available (removed once the link was posted)</div>`}
       <div class="cdr-body"><div class="cdr-h"><b>@${esc(d.creator?.username ?? "creator")}</b><span class="cdr-pill-s ${c}">${l}</span></div>
       <div class="muted small">${[d.video_label, d.song, d.folder, `sent ${day(d.sent_at)}`].filter(Boolean).map(esc).join(" · ")}</div>
       ${d.stellar_note ? `<p class="cdr-note"><b>Stellar:</b> ${esc(d.stellar_note)}</p>` : ""}

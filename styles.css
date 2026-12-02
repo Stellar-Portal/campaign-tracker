@@ -2782,3 +2782,4 @@ a.inv-pill:hover { text-decoration: underline; }
 .cl-chip-pro { background: var(--accent-tint); color: var(--accent); font-weight: 600; }
 .dk-addcl { margin-top: 10px; }
 .cl-pros .cl-unmatched { margin: 12px 0 0; }
+.crx-novid { width: 100%; aspect-ratio: 9 / 16; max-height: 420px; display: grid; place-items: center; text-align: center; padding: 16px; background: var(--surface-2, #f1f2f4); }
