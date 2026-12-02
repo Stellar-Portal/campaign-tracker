@@ -49,7 +49,7 @@ Sam asked: keep these until he asks to solve them, and **list them every time he
 9. **Gmail and Google Calendar per team member** (internal Google Workspace app).
 10. **To-do next steps** (automatic tasks from campaigns, sharing, "popped up while away", email → suggested tasks).
 11. **Proposals and pitched campaigns** (proposal builder + "Pitched" section).
-12. **Clients leftovers** for Sam to sort (ALT:VISION billed to an addressless "Atlantic Records", an addressless third Virgin Music Group billing record, JG Music has no billing details; Warner APAC and Warner Music (China) HK are two different companies, kept, 2026-12-01).
+12. **Clients leftovers:** only JG Music's company details are missing (ALT:VISION made its own client and Virgin's empty record removed 2026-12-02; Warner APAC and Warner Music (China) HK are two different companies, kept).
 13. **PayPal go-live**: switched to live 2026-12-02 with Sam's OK (live keys checked with PayPal, Payouts permission OK). Left: Sam sends the first small real payment himself and we check it lands as Paid.
 14. **Money flow phases 2–4** (on hold / didn't run + credit notes, Monday DRI email, quarterly check).
 15. **Creator link flow** (Sam, 2026-12-01): numbered boxes per video built 2026-12-01 (draft → review by Stellar or the client → one link per box → locked; team can reopen a box or add a replacement). Drafts are deleted once the box's link is posted (Sam, 2026-12-02). Real upload test passed 2026-12-02 (live creator page: upload → approve → link → draft file deleted). Still: Instagram links (process-links only reads TikTok/YouTube; Sam plans to ask for the Instagram API, maybe TikTok's too).
