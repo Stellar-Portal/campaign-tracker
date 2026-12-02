@@ -5,10 +5,10 @@
 // whose "Invoicing Entity" is its name or another spelling.
 // Routes: #/clients (companies), #/clients/co/<company id>, #/clients/<client id> (team). Team only; the client-facing
 // share function never reads these tables.
-import { confirmDialog } from "./dialog.js?v=20261201h";
-import { esc, flag, regionName } from "./report.js?v=20261201h";
-import { statusPill } from "./invoices.js?v=20261201h";
-import { statusLabel } from "./sheet-lists.js?v=20261201h";
+import { confirmDialog } from "./dialog.js?v=20261202a";
+import { esc, flag, regionName } from "./report.js?v=20261202a";
+import { statusPill } from "./invoices.js?v=20261202a";
+import { statusLabel } from "./sheet-lists.js?v=20261202a";
 
 export const MARKETS = ["West", "Central", "East"];
 const TYPES = ["Major", "Indie", "Other"];
@@ -229,6 +229,8 @@ function companyMoney(co, data, md) {
 }
 const usdShort = (v) => (v ? money(v, "USD") : "–");
 const nos = (co) => (co.economic_numbers ?? []).join(", ");
+// Where a company's office is (city, country), so offices of the same label can be told apart.
+const officeOf = (co) => [co.city, co.country ? regionName(co.country) : ""].filter(Boolean).join(", ");
 const addrLines = (co) => [co.street, [co.zip, co.city].filter(Boolean).join(" "), co.country ? regionName(co.country) : ""].filter(Boolean);
 
 // ---------- add / edit a company ----------
@@ -319,12 +321,19 @@ export async function renderClients(app, sb, ctx) {
       <p class="small muted">Add the name as a new client, or open the right client and add it under <b>Other spellings</b>.</p>
       <ul class="cl-um">${[...unmatched].map(([n, k]) => `<li><span>${esc(n)} <span class="muted small">· ${k} campaign${k === 1 ? "" : "s"}</span></span><button type="button" class="link-btn" data-add="${esc(n)}">Add as client</button></li>`).join("")}</ul></details>` : ""}
     <div class="ov-bar cl-bar">
-      <label class="ov-search"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg><input id="cl-q" type="search" placeholder="Search company, e-conomic number, client, email, city" aria-label="Search companies" value="${esc(st.q)}"></label>
+      <label class="ov-search"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg><input id="cl-q" type="search" placeholder="Search company, client, email, city" aria-label="Search companies" value="${esc(st.q)}"></label>
       <select id="cl-market" class="ov-pill" aria-label="Market"><option value="">All markets</option>${MARKETS.map((m) => `<option${st.market === m ? " selected" : ""}>${m}</option>`).join("")}</select>
       <select id="cl-group" class="ov-pill" aria-label="Group"><option value="">All groups</option>${groupsUsed.map((g) => `<option value="${esc(g.id)}"${st.group === g.id ? " selected" : ""}>${esc(g.name)}</option>`).join("")}<option value="none"${st.group === "none" ? " selected" : ""}>Independent</option></select>
-      <select id="cl-sort" class="ov-pill" aria-label="Sort"><option value="sold"${st.sort === "sold" ? " selected" : ""}>Most sold first</option><option value="name"${st.sort === "name" ? " selected" : ""}>A–Z</option><option value="no"${st.sort === "no" ? " selected" : ""}>e-conomic number</option></select>
+      <select id="cl-sort" class="ov-pill" aria-label="Sort"><option value="sold"${st.sort === "sold" ? " selected" : ""}>Most sold first</option><option value="name"${st.sort === "name" ? " selected" : ""}>A–Z</option></select>
     </div>
-    <div id="cl-list"></div>`;
+    <div id="cl-list"></div>
+    ${(() => {
+      // Clients Stellar works with that have no company in e-conomic yet (e.g. a management team that paid
+      // through a label): they live here until their invoicing details are known.
+      const bare = data.clients.filter((x) => !x.entities.length);
+      return bare.length ? `<section class="cl-grp"><h2>No invoicing company yet <span class="muted small">${bare.length} client${bare.length === 1 ? "" : "s"}</span></h2>
+        <p class="cl-sibs">${bare.map((x) => `<a class="cl-chip" href="#/clients/${esc(x.id)}">${esc(x.name)}</a>`).join("")}</p></section>` : "";
+    })()}`;
 
   const marketOfCo = (co) => co.client?.market ?? marketOf(co.country);
   const draw = () => {
@@ -341,7 +350,7 @@ export async function renderClients(app, sb, ctx) {
       <section class="cl-grp"><h2>${esc(sec.name)} <span class="muted small">${sec.rows.length} compan${sec.rows.length === 1 ? "y" : "ies"}</span></h2>
       <div class="table-wrap"><table class="cl-table"><thead><tr><th>Company</th><th class="cl-m">Client</th><th class="cl-m">Country</th><th>Market</th><th class="cl-m">Invoices to</th><th class="num">Campaigns</th><th class="num">Sold</th></tr></thead><tbody>
       ${sec.rows.sort(order).map((co) => `<tr class="row-link" data-go="#/clients/co/${esc(co.id)}"><td><a href="#/clients/co/${esc(co.id)}"><b>${esc(co.legal_name)}</b></a>
-          <div class="muted small">${nos(co) ? `e-conomic ${esc(nos(co))}` : `<span class="inv-warn-text">Not in e-conomic yet</span>`}<span class="cl-g"> · ${esc(co.client?.name ?? "")}</span></div></td>
+          <div class="muted small">${nos(co) ? esc(officeOf(co) || "–") : `<span class="inv-warn-text">Not in e-conomic yet</span>`}<span class="cl-g"> · ${esc(co.client?.name ?? "")}</span></div></td>
         <td class="cl-m">${co.client ? esc(co.client.name) : "–"}</td><td class="cl-m">${place(co.country)}</td><td>${esc(marketOfCo(co) ?? "–")}</td>
         <td class="cl-m cl-mail">${co.invoice_email ? esc(co.invoice_email) : "–"}</td><td class="num">${co.m.n || "–"}</td><td class="num">${usdShort(co.m.sold)}</td></tr>`).join("")}
       </tbody></table></div></section>`).join("") : `<section class="panel"><p class="muted">No companies match.</p></section>`;
@@ -411,9 +420,8 @@ async function renderCompany(app, sb, ctx, id) {
         ${field("Phone", esc(co.phone ?? ""))}
         ${field("Payment terms", co.payment_terms != null ? `${co.payment_terms} days${co.currency ? ` · ${esc(co.currency)}` : ""}` : co.currency ? esc(co.currency) : "")}
         ${field("Invoice portal", co.uses_portal ? `Upload to ${esc(co.portal_name || "their portal")}` : "Email")}
-        ${field("e-conomic customer", esc(nos(co)))}
       </dl>${co.notes ? `<p class="cl-facts-note">${esc(co.notes).replace(/\n/g, "<br>")}</p>` : ""}
-      <p class="muted small cl-facts-src">${co.source === "vendor form" ? "Filled in by the client on the vendor form." : co.source === "e-conomic" ? "From the e-conomic customer list." : ""}${co.updated_at ? ` Last changed ${day(co.updated_at)}.` : ""}</p></div></section>
+      <p class="muted small cl-facts-src">${co.updated_at ? `Last changed ${day(co.updated_at)}.` : ""}</p></div></section>
 
     <section class="cl-sec"><div class="cl-sec-head"><h2>Campaigns</h2>${c ? `<a class="btn" href="#/new">New campaign</a>` : ""}</div>
       ${m.n ? `<div class="table-wrap"><table><thead><tr><th>Artist</th><th>Song or project</th><th>Status</th><th>Start</th><th class="num">Price</th><th>Invoice</th><th>PO</th></tr></thead><tbody>
@@ -441,7 +449,7 @@ async function renderCompany(app, sb, ctx, id) {
     const v = await formDialog({
       title: `Merge ${co.legal_name} into…`, submit: "Continue",
       intro: `Pick the company to keep. Its campaigns, invoice requests and e-conomic numbers move there, and "${esc(co.legal_name)}" becomes one of its other spellings.`,
-      fields: [{ k: "into", label: "Company to keep", type: "select", wide: true, options: [["", "Choose a company"], ...others.map((x) => [x.id, `${x.legal_name}${nos(x) ? ` · e-conomic ${nos(x)}` : ""}${x.city ? ` · ${x.city}` : ""}`])] }],
+      fields: [{ k: "into", label: "Company to keep", type: "select", wide: true, options: [["", "Choose a company"], ...others.map((x) => [x.id, `${x.legal_name}${officeOf(x) ? ` · ${officeOf(x)}` : ""}`])] }],
       onSubmit: async (val) => { if (!val.into) throw new Error("Choose a company."); },
     });
     if (!v?.into) return;
@@ -516,7 +524,7 @@ async function renderClient(app, sb, ctx, id) {
 
     <section class="cl-sec"><div class="cl-sec-head"><h2>Invoicing companies</h2><button type="button" id="cl-adde">Add company</button></div>
       ${c.entities.length ? `<div class="table-wrap"><table><thead><tr><th>Legal name</th><th>Country</th><th>VAT number</th><th>Invoice email</th><th>Terms</th></tr></thead><tbody>
-        ${c.entities.map((e) => `<tr class="row-link" data-go="#/clients/co/${esc(e.id)}"><td><a href="#/clients/co/${esc(e.id)}"><b>${esc(e.legal_name)}</b></a><div class="muted small">${(e.economic_numbers ?? []).length ? `e-conomic ${esc(e.economic_numbers.join(", "))}` : "Not in e-conomic yet"}${e.client_id !== c.id ? " · shared with another team" : ""}</div>${e.address ? `<div class="muted small cl-addr">${esc(e.address)}</div>` : ""}${e.uses_portal ? `<div class="small">Upload to ${esc(e.portal_name || "their portal")}</div>` : ""}</td>
+        ${c.entities.map((e) => `<tr class="row-link" data-go="#/clients/co/${esc(e.id)}"><td><a href="#/clients/co/${esc(e.id)}"><b>${esc(e.legal_name)}</b></a><div class="muted small">${(e.economic_numbers ?? []).length ? esc(officeOf(e) || "–") : "Not in e-conomic yet"}${e.client_id !== c.id ? " · shared with another team" : ""}</div>${e.address ? `<div class="muted small cl-addr">${esc(e.address)}</div>` : ""}${e.uses_portal ? `<div class="small">Upload to ${esc(e.portal_name || "their portal")}</div>` : ""}</td>
           <td>${place(e.country)}</td><td>${esc(e.vat_number || "–")}</td><td>${e.invoice_email ? `<a href="mailto:${esc(e.invoice_email)}">${esc(e.invoice_email)}</a>` : "–"}</td><td>${e.payment_terms != null ? `${e.payment_terms} days` : "–"}${e.currency ? `<div class="muted small">${esc(e.currency)}</div>` : ""}</td></tr>`).join("")}
       </tbody></table></div>` : `<p class="muted small">No invoicing company yet.</p>`}</section>
 

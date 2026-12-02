@@ -1,9 +1,9 @@
 // Invoicing: campaign managers request an invoice from the campaign page; finance works through the
 // requests here, sends the invoice from e-conomic and records it; payment is recorded when the label pays.
 // Statuses: requested → invoiced → paid (or returned to the requester / cancelled).
-import { confirmDialog } from "./dialog.js?v=20261201h";
-import { entitiesOf, loadMoney, flagsFor } from "./money.js?v=20261201h";
-import { loadPlan, isOpen } from "./invoice-plan.js?v=20261201h";
+import { confirmDialog } from "./dialog.js?v=20261202a";
+import { entitiesOf, loadMoney, flagsFor } from "./money.js?v=20261202a";
+import { loadPlan, isOpen } from "./invoice-plan.js?v=20261202a";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const money = (v, cur) => {
@@ -135,7 +135,7 @@ export async function requestInvoiceDialog(sb, c, { toast, onDone, partId = null
     if (k === "responsible" || k === "contact_name" || k === "po") return `<input name="${k}" value="${esc(st[k])}" autocomplete="off">`;
     if (k === "contact_email") return `<input name="contact_email" type="email" value="${esc(st.contact_email)}" autocomplete="off">`;
     if (k === "entity") return ents.length
-      ? `<select name="entity_id" aria-label="Client"><option value="">Not sure yet: pick it later, or send the vendor form</option>${ents.map((x) => `<option value="${x.id}"${x.id === st.entity_id ? " selected" : ""}>${esc(x.legal_name)}${[x.city, x.country].filter(Boolean).length ? ` (${esc([x.city, x.country].filter(Boolean).join(", "))})` : ""}${(x.economic_numbers ?? []).length ? ` · e-conomic ${esc(x.economic_numbers.join(", "))}` : ""}</option>`).join("")}</select>`
+      ? `<select name="entity_id" aria-label="Client"><option value="">Not sure yet: pick it later, or send the vendor form</option>${ents.map((x) => `<option value="${x.id}"${x.id === st.entity_id ? " selected" : ""}>${esc(x.legal_name)}${[x.city, x.country].filter(Boolean).length ? ` (${esc([x.city, x.country].filter(Boolean).join(", "))})` : ""}</option>`).join("")}</select>`
       : `<input name="entity" value="${esc(st.entity)}" placeholder="Full legal name, no abbreviations" autocomplete="off">`;
     if (k === "label") return sel("label", LABELS, st.label, "Choose…");
     if (k === "territory") return sel("territory", REGIONS, st.territory, "Choose…");
@@ -351,9 +351,9 @@ export async function renderInvoices(app, sb, { isCurrent, go, toast }) {
       <dl class="inv-dl">
         ${(() => {
           const e = entOf(r.client_entity_id);
-          if (e) return field("Invoicing company", `<a href="#/clients/co/${esc(e.id)}">${esc(e.legal_name)}</a>${(e.economic_numbers ?? []).length ? `<br><span class="muted small">e-conomic ${esc(e.economic_numbers.join(", "))}</span>` : ""}${e.vat_number ? `<br><span class="muted small">ID ${esc(e.vat_number)}</span>` : ""}${e.address ? `<br><span class="muted small">${esc(e.address)}</span>` : ""}${e.invoice_email ? `<br><span class="muted small">${esc(e.invoice_email)}</span>` : ""}`);
+          if (e) return field("Invoicing company", `<a href="#/clients/co/${esc(e.id)}">${esc(e.legal_name)}</a>${e.vat_number ? `<br><span class="muted small">ID ${esc(e.vat_number)}</span>` : ""}${e.address ? `<br><span class="muted small">${esc(e.address)}</span>` : ""}${e.invoice_email ? `<br><span class="muted small">${esc(e.invoice_email)}</span>` : ""}`);
           const opts = ents.filter((x) => c?.client_id && (x.client_id === c.client_id || (x.also_clients ?? []).includes(c.client_id)));
-          if ((canFin || mine) && r.status !== "cancelled" && opts.length) return field("Invoicing company", `<select id="inv-ent" aria-label="Invoicing company"><option value="">Pick the company${r.invoicing_entity ? ` (they wrote: ${esc(r.invoicing_entity)})` : ""}</option>${opts.map((x) => `<option value="${x.id}">${esc(x.legal_name)}${[x.city, x.country].filter(Boolean).length ? ` (${esc([x.city, x.country].filter(Boolean).join(", "))})` : ""}${(x.economic_numbers ?? []).length ? ` · e-conomic ${esc(x.economic_numbers.join(", "))}` : ""}</option>`).join("")}</select>`);
+          if ((canFin || mine) && r.status !== "cancelled" && opts.length) return field("Invoicing company", `<select id="inv-ent" aria-label="Invoicing company"><option value="">Pick the company${r.invoicing_entity ? ` (they wrote: ${esc(r.invoicing_entity)})` : ""}</option>${opts.map((x) => `<option value="${x.id}">${esc(x.legal_name)}${[x.city, x.country].filter(Boolean).length ? ` (${esc([x.city, x.country].filter(Boolean).join(", "))})` : ""}</option>`).join("")}</select>`);
           return field("Invoicing company", r.invoicing_entity ? esc(r.invoicing_entity) : `<span class="inv-warn">Not known yet: send the vendor form from the campaign page</span>`);
         })()}
         ${field("Campaign responsible", esc(r.responsible))}

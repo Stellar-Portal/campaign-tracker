@@ -1,25 +1,25 @@
 import { createClient } from "./vendor/supabase.esm.js";
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "./config.js?v=20261201h";
-import { mountReport, renderWall, openPostModal, flag, regionName, ago, engagement, ICON, copyLink, pct, isYT, platformName } from "./report.js?v=20261201h";
-import { renderRoster } from "./roster.js?v=20261201h";
-import { renderDiscover } from "./discover.js?v=20261201h";
-import { renderAnalytics, drillTitle } from "./analytics.js?v=20261201h";
-import { renderTrending } from "./trending.js?v=20261201h";
-import { renderInvoices, requestInvoiceDialog, statusPill as invoicePill } from "./invoices.js?v=20261201h";
-import { mountMoneyFlags, vendorFormDialog } from "./money.js?v=20261201h";
-import { mountInvoicePlan, makePlan, previewSplit } from "./invoice-plan.js?v=20261201h";
-import { renderDecks, figmaReminder } from "./decks.js?v=20261201h";
-import { mountTodoInOS, unmountTodoInOS } from "./todo.js?v=20261201h";
-import { renderClients, loadClients, SHEET_COUNTRY, sheetMarket } from "./clients.js?v=20261201h";
-import { confirmDialog } from "./dialog.js?v=20261201h";
-import { mountCampaignChat, unmountCampaignChat, chatIcon } from "./chat.js?v=20261201h";
-import { splitPeople, renderCampaignPayouts, renderPayoutsHome } from "./payouts.js?v=20261201h";
-import { renderCampaignCreators } from "./creators.js?v=20261201h";
-import { duplicateCampaignDialog, mountWrapup, wrapupDue } from "./campaign-tools.js?v=20261201h";
-import { mountNotifications, unmountNotifications } from "./notify.js?v=20261201h";
-import { renderMyWork } from "./mywork.js?v=20261201h";
-import { installInstant, loadKept, clearKept } from "./instant.js?v=20261201h";
-import { INVOICING_ENTITIES, CLIENT_COUNTRIES, CLIENT_MARKETS, CAMPAIGN_TYPES, RELEASE_TYPES, LABEL_TYPES, STATUSES, statusLabel, normalisePO } from "./sheet-lists.js?v=20261201h";
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "./config.js?v=20261202a";
+import { mountReport, renderWall, openPostModal, flag, regionName, ago, engagement, ICON, copyLink, pct, isYT, platformName } from "./report.js?v=20261202a";
+import { renderRoster } from "./roster.js?v=20261202a";
+import { renderDiscover } from "./discover.js?v=20261202a";
+import { renderAnalytics, drillTitle } from "./analytics.js?v=20261202a";
+import { renderTrending } from "./trending.js?v=20261202a";
+import { renderInvoices, requestInvoiceDialog, statusPill as invoicePill } from "./invoices.js?v=20261202a";
+import { mountMoneyFlags, vendorFormDialog } from "./money.js?v=20261202a";
+import { mountInvoicePlan, makePlan, previewSplit } from "./invoice-plan.js?v=20261202a";
+import { renderDecks, figmaReminder } from "./decks.js?v=20261202a";
+import { mountTodoInOS, unmountTodoInOS } from "./todo.js?v=20261202a";
+import { renderClients, loadClients, SHEET_COUNTRY, sheetMarket } from "./clients.js?v=20261202a";
+import { confirmDialog } from "./dialog.js?v=20261202a";
+import { mountCampaignChat, unmountCampaignChat, chatIcon } from "./chat.js?v=20261202a";
+import { splitPeople, renderCampaignPayouts, renderPayoutsHome } from "./payouts.js?v=20261202a";
+import { renderCampaignCreators } from "./creators.js?v=20261202a";
+import { duplicateCampaignDialog, mountWrapup, wrapupDue } from "./campaign-tools.js?v=20261202a";
+import { mountNotifications, unmountNotifications } from "./notify.js?v=20261202a";
+import { renderMyWork } from "./mywork.js?v=20261202a";
+import { installInstant, loadKept, clearKept } from "./instant.js?v=20261202a";
+import { INVOICING_ENTITIES, CLIENT_COUNTRIES, CLIENT_MARKETS, CAMPAIGN_TYPES, RELEASE_TYPES, LABEL_TYPES, STATUSES, statusLabel, normalisePO } from "./sheet-lists.js?v=20261202a";
 
 const sb = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 // Instant pages (instant.js): reads come back at once from what this browser kept, then refresh in the
@@ -804,7 +804,7 @@ async function renderOverview(token) {
         ${r.camp ? `<a class="btn primary" href="#/c/${esc(r.camp.id)}">Open campaign</a>` : `<button type="button" class="primary" data-create="${r.row}">Create in tracker</button>`}
         <details class="ov2-menu"><summary aria-label="More actions">⋯</summary><div>
           ${r.camp ? `<a href="#/c/${esc(r.camp.id)}/edit">Edit campaign</a><button type="button" data-ovdup="${esc(r.camp.id)}">Duplicate…</button>` : ""}
-          <a href="${SHEET_URL}&range=A${r.row}" target="_blank" rel="noopener">Row ${r.row} in the sheet ↗</a>
+          <a href="${SHEET_URL}&range=A${r.row}" target="_blank" rel="noopener">Open in the sheet ↗</a>
           <button type="button" class="danger" data-ovdel="${r.row}">Delete…</button></div></details>
       </div>`;
     panel.querySelector(".ov2-x").onclick = closePanel;
@@ -832,7 +832,7 @@ async function renderOverview(token) {
           body: "Choose what to delete. This can't be undone.",
           checks: [
             { id: "camp", label: "The tracker campaign, with its posts, folders and client links", checked: true },
-            { id: "sheet", label: `Row ${r.row} in the Campaign Overview sheet`, checked: true },
+            { id: "sheet", label: "Its row in the Campaign Overview sheet", checked: true },
           ],
         });
         if (!ans || (!ans.camp && !ans.sheet)) return;
@@ -846,7 +846,7 @@ async function renderOverview(token) {
         }
         toast(ans.camp && ans.sheet ? "Deleted from the tracker and the sheet" : ans.camp ? "Deleted from the tracker" : "Sheet row deleted");
       } else {
-        const ans = await confirmDialog({ title: `Delete ${name}?`, body: `This deletes row ${r.row} from the Campaign Overview sheet. This can't be undone.`, confirm: "Delete row" });
+        const ans = await confirmDialog({ title: `Delete ${name}?`, body: "This deletes it from the Campaign Overview sheet. This can't be undone.", confirm: "Delete row" });
         if (!ans) return;
         const { data, error } = await sb.functions.invoke("sheet-sync", { body: { action: "delete_row", row: r.row, key: normKey(v(r, "Artist Name"), v(r, "Song Name (s) or Project Name"), v(r, "Stellar PO no.")) } });
         if (error || data?.error) { toast(`Couldn't delete the sheet row: ${data?.error ?? error.message}`); return; }
@@ -1069,7 +1069,7 @@ async function renderForm(token, id) {
 
   app.innerHTML = `
     <div class="page-head"><h1>${id ? "Edit campaign" : "New campaign"}</h1></div>
-    ${fromSheet ? `<p class="panel small prefill-note">Filled in from row ${esc(fromSheet.sheetRow)} of the Campaign Overview sheet. Check the details, then create it: the tracker will keep that same row up to date.</p>` : ""}
+    ${fromSheet ? `<p class="panel small prefill-note">Filled in from the Campaign Overview sheet. Check the details, then create it: the tracker will keep that same row up to date.</p>` : ""}
     <form id="cf" class="panel form-sections" novalidate>
       <h2>Campaign</h2>
       <div class="form-grid">
@@ -1330,7 +1330,8 @@ async function renderForm(token, id) {
         country: toISO(record.client_country), label_type: record.label_type, created_by: (await sb.auth.getUser()).data.user?.email ?? null }).select("id").single();
       if (!ce) {
         record.client_id = nc.id;
-        if (record.invoicing_entity) await sb.from("client_entities").insert({ client_id: nc.id, legal_name: record.invoicing_entity, country: toISO(record.client_country) });
+        // No invoicing company is made here: companies come only from e-conomic (Sam, 2026-12-02). The new client
+        // waits under "No invoicing company yet" on the Clients page until its company is linked.
         if (record.client_contact_name || record.client_contact_email) await sb.from("client_contacts").insert({ client_id: nc.id, name: record.client_contact_name, email: record.client_contact_email?.toLowerCase() ?? null, market: ["West", "Central", "East"].includes(mk) ? mk : null });
       }
     }
@@ -1424,7 +1425,7 @@ function sheetLine(sync, c) {
 function sheetStatus(sync) {
   if (sync.due_at && !sync.synced_at) return `<p class="sheet-line small muted">Sending to the Campaign Overview sheet…</p>`;
   if (sync.last_error && !(sync.last_error.startsWith("Columns not found") && sync.synced_at)) return `<p class="sheet-line small warn-note">Campaign Overview sheet: ${esc(sync.last_error)}${sync.due_at ? " Trying again shortly." : ""}</p>`;
-  if (sync.synced_at) return `<p class="sheet-line small muted">In the Campaign Overview sheet, row ${esc(sync.sheet_row)}. Updated ${esc(timeAgo(sync.synced_at))}${sync.due_at ? "; new changes are on their way" : ""}.</p>`;
+  if (sync.synced_at) return `<p class="sheet-line small muted">In the Campaign Overview sheet. Updated ${esc(timeAgo(sync.synced_at))}${sync.due_at ? "; new changes are on their way" : ""}.</p>`;
   return "";
 }
 
@@ -1468,7 +1469,7 @@ async function deleteCampaignFlow(c, after = () => go("#/campaigns")) {
   const ans = await confirmDialog({
     title: `Delete ${c.artist}${c.song ? ` – ${c.song}` : ""}?`,
     body: "Its posts, folders and client links are removed from the tracker. This can't be undone.",
-    checks: inSheet ? [{ id: "sheet", label: `Also delete its row in the Campaign Overview sheet${sync?.sheet_row ? ` (row ${sync.sheet_row})` : ""}`, checked: false }] : [],
+    checks: inSheet ? [{ id: "sheet", label: "Also delete its row in the Campaign Overview sheet", checked: false }] : [],
     confirm: "Delete campaign",
   });
   if (!ans) return false;
