@@ -1,25 +1,27 @@
 import { createClient } from "./vendor/supabase.esm.js";
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "./config.js?v=20261202f";
-import { mountReport, renderWall, openPostModal, flag, regionName, ago, engagement, ICON, copyLink, pct, isYT, platformName } from "./report.js?v=20261202f";
-import { renderRoster } from "./roster.js?v=20261202f";
-import { renderDiscover } from "./discover.js?v=20261202f";
-import { renderAnalytics, drillTitle } from "./analytics.js?v=20261202f";
-import { renderTrending } from "./trending.js?v=20261202f";
-import { renderInvoices, requestInvoiceDialog, statusPill as invoicePill } from "./invoices.js?v=20261202f";
-import { mountMoneyFlags, vendorFormDialog } from "./money.js?v=20261202f";
-import { mountInvoicePlan, makePlan, previewSplit } from "./invoice-plan.js?v=20261202f";
-import { renderDecks, figmaReminder } from "./decks.js?v=20261202f";
-import { mountTodoInOS, unmountTodoInOS } from "./todo.js?v=20261202f";
-import { renderClients, loadClients, SHEET_COUNTRY, sheetMarket } from "./clients.js?v=20261202f";
-import { confirmDialog } from "./dialog.js?v=20261202f";
-import { mountCampaignChat, unmountCampaignChat, chatIcon } from "./chat.js?v=20261202f";
-import { splitPeople, renderCampaignPayouts, renderPayoutsHome } from "./payouts.js?v=20261202f";
-import { renderCampaignCreators } from "./creators.js?v=20261202f";
-import { duplicateCampaignDialog, mountWrapup, wrapupDue } from "./campaign-tools.js?v=20261202f";
-import { mountNotifications, unmountNotifications } from "./notify.js?v=20261202f";
-import { renderMyWork } from "./mywork.js?v=20261202f";
-import { installInstant, loadKept, clearKept } from "./instant.js?v=20261202f";
-import { INVOICING_ENTITIES, CLIENT_COUNTRIES, CLIENT_MARKETS, CAMPAIGN_TYPES, RELEASE_TYPES, LABEL_TYPES, STATUSES, statusLabel, normalisePO } from "./sheet-lists.js?v=20261202f";
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "./config.js?v=20261202g";
+import { mountReport, renderWall, openPostModal, flag, regionName, ago, engagement, ICON, copyLink, pct, isYT, platformName } from "./report.js?v=20261202g";
+import { renderRoster } from "./roster.js?v=20261202g";
+import { renderDiscover } from "./discover.js?v=20261202g";
+import { renderAnalytics, drillTitle } from "./analytics.js?v=20261202g";
+import { renderTrending } from "./trending.js?v=20261202g";
+import { renderInvoices, requestInvoiceDialog, statusPill as invoicePill } from "./invoices.js?v=20261202g";
+import { mountMoneyFlags, vendorFormDialog } from "./money.js?v=20261202g";
+import { afterStatusChange, creditNoteDialog, outcomeBadge } from "./credit-notes.js?v=20261202g";
+import { renderQuarterCheck, quarterCheckPrompt } from "./quarter-check.js?v=20261202g";
+import { mountInvoicePlan, makePlan, previewSplit } from "./invoice-plan.js?v=20261202g";
+import { renderDecks, figmaReminder } from "./decks.js?v=20261202g";
+import { mountTodoInOS, unmountTodoInOS } from "./todo.js?v=20261202g";
+import { renderClients, loadClients, SHEET_COUNTRY, sheetMarket } from "./clients.js?v=20261202g";
+import { confirmDialog } from "./dialog.js?v=20261202g";
+import { mountCampaignChat, unmountCampaignChat, chatIcon } from "./chat.js?v=20261202g";
+import { splitPeople, renderCampaignPayouts, renderPayoutsHome } from "./payouts.js?v=20261202g";
+import { renderCampaignCreators } from "./creators.js?v=20261202g";
+import { duplicateCampaignDialog, mountWrapup, wrapupDue } from "./campaign-tools.js?v=20261202g";
+import { mountNotifications, unmountNotifications } from "./notify.js?v=20261202g";
+import { renderMyWork } from "./mywork.js?v=20261202g";
+import { installInstant, loadKept, clearKept } from "./instant.js?v=20261202g";
+import { INVOICING_ENTITIES, CLIENT_COUNTRIES, CLIENT_MARKETS, CAMPAIGN_TYPES, RELEASE_TYPES, LABEL_TYPES, STATUSES, statusLabel, normalisePO } from "./sheet-lists.js?v=20261202g";
 
 const sb = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 // Instant pages (instant.js): reads come back at once from what this browser kept, then refresh in the
@@ -973,6 +975,13 @@ async function renderList(token) {
   try { rows = await fetchAll(() => sb.from("campaign_summary").select("*").order("created_at", { ascending: false })); }
   catch (e) { document.getElementById("list").innerHTML = fail(e); return; }
   if (token !== routeToken) return;
+  // The result of a finished campaign (Ran / Didn't run / Stopped early) lives on campaigns; the summary view doesn't carry it.
+  try {
+    const oc = await fetchAll(() => sb.from("campaigns").select("id,outcome").not("outcome", "is", null));
+    const byId = Object.fromEntries(oc.map((x) => [x.id, x.outcome]));
+    for (const r of rows) r.outcome = byId[r.id] ?? null;
+  } catch { /* the list works without it */ }
+  if (token !== routeToken) return;
 
   const live = rows.filter((r) => r.status === "active");
   document.getElementById("summary").textContent = live.length
@@ -1000,7 +1009,7 @@ async function renderList(token) {
               <td class="num">${n(r.live_posts)}</td>
               <td class="num plays-cell">${compact(r.total_plays)}</td>
               <td class="num">${cpv(r.cost_per_view, r.currency)}</td>
-              <td><span class="status ${esc(r.status)}">${esc(statusLabel(r.status))}</span>${r.invoiced ? ` <span class="status finished">invoiced</span>` : ""}</td>
+              <td><span class="status ${esc(r.status)}">${esc(statusLabel(r.status))}</span>${outcomeBadge(r.outcome)}${r.invoiced ? ` <span class="status finished">invoiced</span>` : ""}</td>
               <td><div class="row-tools"><a href="#/c/${esc(r.id)}/edit" title="Edit" aria-label="Edit ${esc(r.artist)}" data-stop>${TOOL_ICON.edit}</a><button type="button" class="del" data-del="${esc(r.id)}" title="Delete" aria-label="Delete ${esc(r.artist)}">${TOOL_ICON.del}</button></div></td>
             </tr>`).join("")}</tbody></table></div>`;
     document.querySelectorAll("[data-del]").forEach((b) => (b.onclick = (e) => {
@@ -1366,6 +1375,8 @@ async function renderForm(token, id) {
       catch (x) { planErr = x?.message ?? "Couldn't make the invoice plan."; }
     }
     toast(planErr ? `Campaign created, but the invoice plan wasn't made: ${planErr}` : id ? "Changes saved" : "Campaign created");
+    // Set to Completed or On hold: ask "Did it run?" / what to do with the leftover budget before leaving the form.
+    if (id && c.status !== record.status) { try { await afterStatusChange(sb, { id: cid, artist: record.artist, song: record.song, currency: record.currency }, c.status, record.status, { toast, onDone: () => { if (location.hash.startsWith(`#/c/${cid}`)) window.dispatchEvent(new HashChangeEvent("hashchange")); } }); } catch { /* the save already worked */ } }
     go(`#/c/${cid}`);
   });
 
@@ -1457,6 +1468,7 @@ async function archiveInstead(c, trail) {
   const { error } = await sb.from("campaigns").update({ status: "finished" }).eq("id", c.id);
   if (error) { toast(error.message); return false; }
   toast(`${c.artist} archived (Completed)`);
+  await afterStatusChange(sb, c, c.status, "finished", { toast });
   return true;
 }
 
@@ -1622,7 +1634,7 @@ async function renderCampaign(token, id, tab = "report") {
       return true;
     },
     header: `<a class="camp-crumb" href="#/campaigns"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4.5 7 10l5.5 5.5"/></svg>All campaigns</a>`,
-    heroMeta: `<span class="key-chip status-chip s-${esc(c.status)}">${esc(statusLabel(c.status))}</span>${c.po_number ? `<span class="key-chip po"><span class="key-sub">PO</span><span class="key-text">${esc(c.po_number)}</span>${copyBtn(c.po_number)}</span>` : ""}`,
+    heroMeta: `<span class="key-chip status-chip s-${esc(c.status)}">${esc(statusLabel(c.status))}</span><span class="key-chip outcome-chip" id="outcome-chip" hidden></span>${c.po_number ? `<span class="key-chip po"><span class="key-sub">PO</span><span class="key-text">${esc(c.po_number)}</span>${copyBtn(c.po_number)}</span>` : ""}`,
     heroActions: `
       <button type="button" id="chat-btn" class="chat-btn" aria-pressed="false" title="Team chat and what changed since your last visit">${chatIcon}<span>Team chat</span><em class="cc-badge" hidden></em></button>
       <button type="button" id="share-btn">Share with client</button>
@@ -1630,6 +1642,7 @@ async function renderCampaign(token, id, tab = "report") {
       <details class="camp-menu"><summary aria-label="More actions">⋯</summary><div>
         <a href="#/c/${esc(id)}/edit">Edit campaign</a>
         <button type="button" id="vendor-form">Vendor form…</button>
+        <button type="button" id="credit-note">Credit note…</button>
         <button type="button" id="dup-camp">Duplicate…</button>
         <button type="button" id="wrapup-open">Wrap-up checklist</button>
         <button type="button" id="del-camp" class="danger">Delete campaign…</button>
@@ -1735,10 +1748,12 @@ async function renderCampaign(token, id, tab = "report") {
       document.getElementById("req-inv").onclick = askInvoice;
       // Money flags (money.js): not invoiced, which company, budget vs invoices, overdue. They clear by themselves.
       const flagsBox = document.getElementById("mflags");
-      mountMoneyFlags(flagsBox, sb, c, { toast, requestInvoice: askInvoice });
+      const reloadCamp = () => renderCampaign(newToken(), id, app.dataset.campView || "report");
+      mountMoneyFlags(flagsBox, sb, c, { toast, requestInvoice: askInvoice, refresh: reloadCamp });
+      document.getElementById("credit-note").onclick = () => creditNoteDialog(sb, c, { toast, onDone: () => mountMoneyFlags(flagsBox, sb, c, { toast, requestInvoice: askInvoice, refresh: reloadCamp }) });
       // Invoice plan (invoice-plan.js): the parts the budget is invoiced in. Changing it re-checks the money flags.
-      mountInvoicePlan(document.getElementById("invplan"), sb, c, { toast, requestInvoice: askInvoice, onChange: () => mountMoneyFlags(flagsBox, sb, c, { toast, requestInvoice: askInvoice }) });
-      document.getElementById("vendor-form").onclick = () => vendorFormDialog(sb, c, { toast, onDone: () => mountMoneyFlags(flagsBox, sb, c, { toast, requestInvoice: askInvoice }) });
+      mountInvoicePlan(document.getElementById("invplan"), sb, c, { toast, requestInvoice: askInvoice, onChange: () => mountMoneyFlags(flagsBox, sb, c, { toast, requestInvoice: askInvoice, refresh: reloadCamp }) });
+      document.getElementById("vendor-form").onclick = () => vendorFormDialog(sb, c, { toast, onDone: () => mountMoneyFlags(flagsBox, sb, c, { toast, requestInvoice: askInvoice, refresh: reloadCamp }) });
       // Wrap-up checklist (campaign-tools.js): shows by itself once the campaign has ended; the ⋯ menu opens it any time.
       const wrapBox = document.getElementById("wrapup");
       const wrap = (force) => mountWrapup(wrapBox, sb, c, {
@@ -2591,6 +2606,7 @@ async function route() {
   renderWho(user);
   prefetchActive();
   mountNotifications(sb, user, { toast }).catch(() => {});   // the bell goes in just above #who
+  quarterCheckPrompt(sb, { go }).catch(() => {});   // "Quarterly check: N campaigns to confirm" (only with open items, once per session)
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   // The campaign chat belongs to one campaign page (Report or Payouts); anywhere else it closes.
   if (!(parts[0] === "c" && parts[1] && (!parts[2] || ["payouts", "creators"].includes(parts[2])))) unmountCampaignChat();
@@ -2600,7 +2616,7 @@ async function route() {
   const restoring = KEEPABLE.has(target) && pageCache.has(target);
   if (pageKey !== lastPageKey && !restoring) window.scrollTo(0, 0);
   lastPageKey = pageKey;
-  const section = !parts[0] || parts[0] === "overview" ? "overview" : parts[0] === "creator" ? "roster" : SOON[parts[0]] || ["analytics", "trending", "roster", "discover", "payouts", "invoices", "decks", "clients", "me"].includes(parts[0]) ? parts[0] : "campaigns";
+  const section = !parts[0] || parts[0] === "overview" ? "overview" : parts[0] === "creator" ? "roster" : SOON[parts[0]] || ["analytics", "trending", "roster", "discover", "payouts", "invoices", "decks", "clients", "me"].includes(parts[0]) ? parts[0] : parts[0] === "quarter-check" ? "me" : "campaigns";
   renderNav(section);
   if (KEEPABLE.has(target) && restorePage(target, prevShown)) { lastPageKey = pageKey; return; }
   shown = { hash: target, token };
@@ -2608,6 +2624,7 @@ async function route() {
   if (section === "analytics") return renderAnalytics(app, sb, { isCurrent: () => token === routeToken, go, parts });
   if (section === "trending") return renderTrending(app, sb, { isCurrent: () => token === routeToken, go, parts, toast });
   if (section === "roster") return renderRoster(app, sb, { isCurrent: () => token === routeToken, go, parts, toast });
+  if (parts[0] === "quarter-check") return renderQuarterCheck(app, sb, { isCurrent: () => token === routeToken, toast });
   if (section === "me") return renderMyWork(app, sb, { isCurrent: () => token === routeToken });
   if (section === "invoices") return renderInvoices(app, sb, { isCurrent: () => token === routeToken, go, toast });
   if (section === "payouts") return renderPayoutsHome(app, sb, { isCurrent: () => token === routeToken, go });

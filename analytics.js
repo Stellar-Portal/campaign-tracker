@@ -1,7 +1,8 @@
 // Analytics: charts across every campaign in the Campaign Overview sheet, plus tracker performance.
 // Money is shown in USD (ECB rates, refreshed daily in fx_rates). Every chart says how many
 // campaigns it is based on, has a hover read-out and a "Show as table" view.
-import { chart, esc } from "./report.js?v=20261202f";
+import { chart, esc } from "./report.js?v=20261202g";
+import { outcomeBadge } from "./credit-notes.js?v=20261202g";
 
 // Validated categorical slots (dataviz palette); cobalt only for single-series charts.
 const SLOT = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"];
@@ -164,6 +165,42 @@ function groupBars(groups, series, width, { key = "gb", H = 280, fmt = usdShort,
   </svg>`;
 }
 
+// ---------- the "Money" tab: real money from invoices, credit notes and payouts (views invoice_money / campaign_money) ----------
+// Financial year 1 July – 30 June. Everything is placed in quarters by INVOICE DATE only (see docs/data-model.md).
+const NOT_INVOICED = "Not invoiced yet";
+const fyQuarterOf = (d = new Date()) => {
+  const y = d.getFullYear(), m = d.getMonth() + 1, fy = m >= 7 ? y : y - 1, q = Math.floor(((m - 7 + 12) % 12) / 3) + 1;
+  const start = `${q <= 2 ? fy : fy + 1}-${["07", "10", "01", "04"][q - 1]}-01`;
+  return { label: `Q${q} FY${String(fy).slice(2)}/${String(fy + 1).slice(2)}`, start };
+};
+// Reads a whole view (the server hands out 1000 rows at a time). Never throws: an error comes back as { data: [], error }.
+async function readAll(build) {
+  const out = [];
+  try {
+    for (let from = 0; from < 20000; from += 1000) {
+      const { data, error } = await build().range(from, from + 999);
+      if (error) return { data: out, error };
+      out.push(...(data ?? []));
+      if ((data ?? []).length < 1000) break;
+    }
+  } catch (e) { return { data: out, error: e }; }
+  return { data: out, error: null };
+}
+const FIELD_WORDS = { budget: "the price", requested: "requested invoices", invoiced_gross: "invoices", credited: "credit notes", invoiced: "invoices", paid_by_client: "what the client paid", creators_agreed: "creator costs", creators_paid: "creator payments", creators_to_pay: "creator costs still to pay", paypal_fees: "PayPal fees", margin: "the margin", margin_after_fees: "the margin after fees" };
+const fieldWord = (k) => FIELD_WORDS[String(k).replace(/_usd$/, "")] ?? String(k).replace(/_/g, " ");
+const cname = (r) => `${r.artist ?? "Untitled"}${r.song ? ` – ${r.song}` : ""}`;
+const plainMoney = (v, cur) => { try { return new Intl.NumberFormat("en", { style: "currency", currency: cur || "USD", maximumFractionDigits: 2 }).format(v); } catch { return `${nf.format(v)} ${cur ?? ""}`.trim(); } };
+// Adds up a column in USD. A row whose amount is there but has no USD value is not counted as 0: it is collected in `miss`.
+function usdSum(rows, usdOf, nativeOf) {
+  let t = 0; const miss = [];
+  for (const r of rows) {
+    const u = usdOf(r);
+    if (u == null) { const n = nativeOf(r); if (n != null && Number(n) !== 0) miss.push(r); } else t += Number(u);
+  }
+  return { t, miss };
+}
+const cost = (r) => (r.creators_paid_usd == null && r.creators_paid != null && Number(r.creators_paid) !== 0) || (r.creators_to_pay_usd == null && r.creators_to_pay != null && Number(r.creators_to_pay) !== 0) ? null : Number(r.creators_paid_usd ?? 0) + Number(r.creators_to_pay_usd ?? 0);
+
 // Data is kept for two minutes, so zooming in and out of charts doesn't reload anything.
 let DATA = null, DATA_AT = 0;
 const DRILL = { region: "Client market", month: "Start month", client: "Client", market: "Market", dri: "DRI", label: "Label type" };
@@ -178,15 +215,17 @@ export async function renderAnalytics(app, sb, { isCurrent, go, parts = [] }) {
   for (let i = 1; i + 1 < parts.length; i += 2) if (DRILL[parts[i]]) pairs.push([parts[i], decodeURIComponent(parts[i + 1])]);
   const fresh = DATA && Date.now() - DATA_AT < 120000;
   if (!fresh) app.innerHTML = `<p class="muted pad">Loading analytics…</p>`;
-  const [snap, fx, camps, daily, folders, markets] = fresh ? DATA : await Promise.all([
+  const [snap, fx, camps, daily, folders, markets, imoney, cmoney] = fresh ? DATA : await Promise.all([
     sb.from("overview_snapshot").select("sheet,headers,rows,synced_at").eq("id", 1).maybeSingle(),
     sb.from("fx_rates").select("currency,per_usd,rate_date"),
     sb.from("campaign_summary").select("id,artist,song,po_number,status,currency,budget,spend,total_plays,live_posts,cost_per_view"),
     sb.from("campaign_daily_stats").select("campaign_id,stat_date,plays").order("stat_date"),
     sb.from("campaign_folders").select("id,campaign_id,name,market"),
     sb.from("campaign_markets").select("campaign_id,market,share_percent,amount"),
+    readAll(() => sb.from("invoice_money").select("*")),
+    readAll(() => sb.from("campaign_money").select("*")),
   ]);
-  if (!fresh) { DATA = [snap, fx, camps, daily, folders, markets]; DATA_AT = Date.now(); }
+  if (!fresh) { DATA = [snap, fx, camps, daily, folders, markets, imoney, cmoney]; DATA_AT = Date.now(); }
   if (!isCurrent()) return;
   const s = snap.data ?? {};
   const rate = Object.fromEntries((fx.data ?? []).map((r) => [r.currency, Number(r.per_usd)]));
@@ -228,7 +267,8 @@ export async function renderAnalytics(app, sb, { isCurrent, go, parts = [] }) {
   const inQuarter = (m, key) => { if (!m) return false; const [y, mo] = m.split("-").map(Number); const fyStart = mo >= 4 ? y : y - 1; const qn = Math.floor(((mo - 4 + 12) % 12) / 3) + 1; return key === `${fyStart}-Q${qn}`; };
   const allDris = [...new Set(all.flatMap((x) => x.dris))].sort();
   const VIEWS = [["cols", "Columns"], ["pie", "Pie"], ["list", "List"]];
-  const st = { period: "", region: "", dri: "", views: (() => { try { return JSON.parse(localStorage.getItem("an-views") ?? "{}"); } catch { return {}; } })(), ...(() => { try { return JSON.parse(sessionStorage.getItem("an-filters") ?? "{}"); } catch { return {}; } })(), campSort: "margin", campAll: false, tab: (() => { try { return localStorage.getItem("an-tab") || "money"; } catch { return "money"; } })() };
+  const st = { period: "", region: "", dri: "", views: (() => { try { return JSON.parse(localStorage.getItem("an-views") ?? "{}"); } catch { return {}; } })(), ...(() => { try { return JSON.parse(sessionStorage.getItem("an-filters") ?? "{}"); } catch { return {}; } })(), campSort: "margin", campAll: false, tab: (() => { try { return localStorage.getItem("an-tab") || "real"; } catch { return "real"; } })(),
+    real: { q: fyQuarterOf().label, market: "", dri: "", sheetAll: false, listAll: false, ...(() => { try { return JSON.parse(sessionStorage.getItem("an-real") ?? "{}"); } catch { return {}; } })() } };
 
   const drilled = pairs.length > 0;
   const crumbs = pairs.map(([k, v], i) => ({ k, v, title: drillTitle(k, v), href: drillPath(pairs.slice(0, i + 1)) }));
@@ -236,9 +276,9 @@ export async function renderAnalytics(app, sb, { isCurrent, go, parts = [] }) {
     <div class="page-head${drilled ? " an-drill-head" : ""}">
       <div>${drilled ? `<nav class="an-crumbs" aria-label="Zoom path"><a href="#/analytics">Analytics</a>${crumbs.slice(0, -1).map((c) => ` <span>›</span> <a href="${esc(c.href)}">${esc(c.title)}</a>`).join("")} <span>›</span></nav>` : ""}
         <h1>${drilled ? esc(crumbs.at(-1).title) : "Analytics"}</h1>
-        <p class="muted small" style="margin:6px 0 0">${drilled ? `${esc(crumbs.map((c) => DRILL[c.k]).join(" · "))} · everything below is only these campaigns · click any chart to zoom further` : `${esc(s.sheet ?? "Campaign Overview")} · ${all.length} campaigns · amounts in USD${rateDate ? ` at ECB rates from ${esc(rateDate)}` : ""} · click any chart to zoom in`}</p></div>
+        <p class="muted small" id="an-sub" style="margin:6px 0 0">${drilled ? `${esc(crumbs.map((c) => DRILL[c.k]).join(" · "))} · everything below is only these campaigns · click any chart to zoom further` : `${esc(s.sheet ?? "Campaign Overview")} · ${all.length} campaigns · amounts in USD${rateDate ? ` at ECB rates from ${esc(rateDate)}` : ""} · click any chart to zoom in`}</p></div>
     </div>
-    ${!all.length ? `<div class="panel"><p>No campaigns yet. Analytics fills in from the Campaign overview once the sheet has been read.</p></div>` : `
+    ${!all.length && !(cmoney.data ?? []).length && !(imoney.data ?? []).length ? `<div class="panel"><p>No campaigns yet. Analytics fills in from the Campaign overview once the sheet has been read.</p></div>` : `
     <div class="filters an-filters">
       <select id="an-period" aria-label="Period"><option value="">Whole year</option>${quarters.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}${monthsAll.map((m) => `<option value="m:${m}">${MONTHS[Number(m.slice(5)) - 1]} ${m.slice(0, 4)}</option>`).join("")}</select>
       <select id="an-region" aria-label="Client market"><option value="">All client markets</option>${REGIONS.map(([k, l]) => `<option value="${esc(k)}">${esc(l)}</option>`).join("")}</select>
@@ -246,8 +286,127 @@ export async function renderAnalytics(app, sb, { isCurrent, go, parts = [] }) {
       <button type="button" class="back-btn an-reset" id="an-reset" title="Back to the overall numbers" aria-label="Reset filters" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10a5.5 5.5 0 1 0 1.8-4.1M4.5 3.5v3.2h3.2"/></svg><span>Reset filters</span></button>
     </div>
     <div id="an-out"></div>`}`;
-  if (!all.length) return;
+  if (!document.getElementById("an-out")) return;
   const out = document.getElementById("an-out");
+
+
+  const TABS = [["real", "Money"], ["money", "Sheet money"], ["clients", "Clients & markets"], ["team", "Team"], ["performance", "Performance"]];
+  const tabsHtml = (tab) => `<div class="tabs an-tabs" role="tablist" aria-label="Analytics views"${drilled ? " hidden" : ""}>
+        ${TABS.map(([k, l]) => `<button type="button" role="tab" data-antab="${k}" aria-selected="${tab === k}">${l}</button>`).join("")}
+      </div>`;
+
+  // The "Money" tab. All USD, at the rate of each invoice's date (the views do the converting).
+  function realMoney() {
+    const R = st.real;
+    const saveR = () => { try { sessionStorage.setItem("an-real", JSON.stringify(R)); } catch { /* ignore */ } };
+    const ir = imoney.data ?? [], cr = cmoney.data ?? [];
+    const fail = imoney.error || cmoney.error;
+    const cur = fyQuarterOf();
+    // Quarters that have data, newest first, plus the current one.
+    const qs = new Map([[cur.label, cur.start]]);
+    for (const r of ir) if (r.counts && r.quarter_label) qs.set(r.quarter_label, r.quarter_start);
+    for (const r of cr) if (r.quarter_label) qs.set(r.quarter_label, r.quarter_start);
+    const qList = [...qs.entries()].sort((a, b) => String(b[1]).localeCompare(String(a[1])));
+    if (R.q !== "all" && R.q !== NOT_INVOICED && !qs.has(R.q)) R.q = cur.label;
+    const markets = ["West", "Central", "East"];
+    const dris = [...new Set([...ir, ...cr].map((r) => r.dri).filter(Boolean))].sort();
+    if (R.dri && !dris.includes(R.dri)) R.dri = "";
+    const keep = (r) => (!R.market || r.market === R.market) && (!R.dri || r.dri === R.dri);
+    const I = ir.filter((r) => r.counts && keep(r)), C = cr.filter(keep);
+    const scopeI = (r) => R.q === "all" || r.quarter_label === R.q, scopeC = (r) => R.q === "all" || r.quarter_group === R.q;
+
+    const figures = (rowsI, rowsC) => {
+      const inv = usdSum(rowsI.filter((r) => r.kind === "invoice"), (r) => r.usd, (r) => r.amount);
+      const cred = usdSum(rowsI.filter((r) => r.kind === "credit_note"), (r) => r.usd, (r) => r.amount);
+      const paid = usdSum(rowsI.filter((r) => r.kind === "invoice" && r.status === "paid"), (r) => r.usd, (r) => r.amount);
+      const sold = usdSum(rowsC, (r) => r.budget_usd, (r) => r.budget);
+      const costs = usdSum(rowsC, cost, (r) => 1);
+      const marg = usdSum(rowsC, (r) => r.margin_usd, (r) => r.margin);
+      const paidCosts = usdSum(rowsC, (r) => r.creators_paid_usd, (r) => r.creators_paid), toPay = usdSum(rowsC, (r) => r.creators_to_pay_usd, (r) => r.creators_to_pay);
+      return { inv, cred, paid, sold, costs, marg, paidCosts, toPay, credited: -cred.t, n: rowsC.length };
+    };
+    const F = figures(I.filter(scopeI), C.filter(scopeC));
+    const missN = (x) => x.miss.length;
+    const nMiss = missN(F.inv) + missN(F.cred) + missN(F.paid) + missN(F.sold) + missN(F.costs) + missN(F.marg);
+    const card = (l, v, sub, miss, main) => `<div class="an-hero-card${main ? " main" : ""}"><div class="l">${esc(l)}</div><div class="n">${usd(v)}</div><div class="d">${sub}${miss ? `${sub ? " · " : ""}<span class="mn-warn">${miss} couldn't be converted</span>` : ""}</div></div>`;
+    const scopeName = R.q === "all" ? "all quarters" : R.q;
+
+    // By quarter
+    const labels = [...new Set([...I.map((r) => r.quarter_label), ...C.map((r) => r.quarter_group)].filter(Boolean))];
+    const startOf = (l) => (l === NOT_INVOICED ? "0000" : qs.get(l) ?? "");
+    const rowsQ = labels.sort((a, b) => (a === NOT_INVOICED) - (b === NOT_INVOICED) || String(startOf(b)).localeCompare(String(startOf(a)))).map((l) => ({ l, f: figures(I.filter((r) => r.quarter_label === l), C.filter((r) => r.quarter_group === l)) }));
+    const cell = (x, fmt = usd) => (x.miss.length ? `${fmt(x.t)}<span class="mn-warn small"> + ${x.miss.length} no rate</span>` : fmt(x.t));
+    const tot = figures(I, C);
+
+    // Campaigns in the selected quarter
+    const list = C.filter(scopeC).sort((a, b) => Number(b.invoiced_usd ?? 0) - Number(a.invoiced_usd ?? 0) || cname(a).localeCompare(cname(b)));
+    const shown = R.listAll ? list : list.slice(0, 25);
+    const val = (usdV, native, cur2) => usdV != null ? usd(Number(usdV)) : native != null && Number(native) !== 0 ? `<span class="mn-warn small" title="${esc(plainMoney(native, cur2))} has no exchange rate">couldn't convert</span>` : usd(0);
+    const costCell = (r) => { const c = cost(r); return c != null ? usd(c) : `<span class="mn-warn small">couldn't convert</span>`; };
+
+    // Couldn't convert
+    const missLines = [
+      ...I.filter(scopeI).filter((r) => r.usd == null && r.amount != null && Number(r.amount) !== 0).map((r) => `${esc(cname(r))}: ${r.kind === "credit_note" ? "credit note" : `invoice REQ-${String(r.ref ?? "").padStart(4, "0")}`} of ${esc(plainMoney(r.amount, r.currency))}`),
+      ...C.filter(scopeC).filter((r) => (r.usd_missing ?? []).length).map((r) => `${esc(cname(r))}: ${esc([...new Set(r.usd_missing.map(fieldWord))].join(", "))} (${esc(r.currency ?? "")})`),
+    ];
+
+    // From the sheet only: no match in the OS (artist | song | PO, or artist | song when the OS campaign has no PO), so nothing is counted twice.
+    const osKeys = new Set(cr.map((r) => normKey(r.artist, r.song, r.po_number ?? "")));
+    const osLoose = new Set(cr.filter((r) => !r.po_number).map((r) => normKey(r.artist, r.song)));
+    const regionOf = (x) => (REGIONS.find(([k]) => k === x.region) ?? [, ""])[1];
+    const sheetOnly = all.filter((x) => !x.camp && !osKeys.has(normKey(x.artist, x.song, x.po)) && !osLoose.has(normKey(x.artist, x.song)))
+      .filter((x) => (!R.market || regionOf(x) === R.market) && (!R.dri || x.dris.some((p) => R.dri.toLowerCase().includes(p.toLowerCase()))))
+      .sort((a, b) => (b.priceUsd ?? 0) - (a.priceUsd ?? 0));
+    const sheetShown = R.sheetAll ? sheetOnly : sheetOnly.slice(0, 10);
+    const sheetPrice = sheetOnly.reduce((t, x) => t + (x.priceUsd ?? 0), 0);
+
+    const html = `
+      ${fail ? `<div class="panel"><p class="error" style="margin:0">Couldn't read the money numbers: ${esc((imoney.error ?? cmoney.error)?.message ?? "try again in a minute")}</p></div>` : ""}
+      <div class="filters an-filters mn-filters">
+        <select id="mn-q" aria-label="Quarter"><option value="all"${R.q === "all" ? " selected" : ""}>All quarters</option>${qList.map(([l]) => `<option value="${esc(l)}"${R.q === l ? " selected" : ""}>${esc(l)}${l === cur.label ? " (this quarter)" : ""}</option>`).join("")}<option value="${NOT_INVOICED}"${R.q === NOT_INVOICED ? " selected" : ""}>${NOT_INVOICED}</option></select>
+        <select id="mn-m" aria-label="Market"><option value="">All markets</option>${markets.map((m) => `<option${R.market === m ? " selected" : ""}>${m}</option>`).join("")}</select>
+        <select id="mn-d" aria-label="DRI"><option value="">Everyone</option>${dris.map((d) => `<option${R.dri === d ? " selected" : ""}>${esc(d)}</option>`).join("")}</select>
+      </div>
+      <div class="an-hero mn-hero">
+        ${card("Sold", F.sold.t, `${F.n} campaign${F.n === 1 ? "" : "s"} · ${esc(scopeName)}`, missN(F.sold), true)}
+        ${card("Invoiced", F.inv.t, F.credited ? `${usd(F.credited)} credited back` : "no credit notes", missN(F.inv) + missN(F.cred))}
+        ${card("Paid by client", F.paid.t, F.inv.t ? `${pct(F.paid.t / F.inv.t)} of invoiced` : "nothing invoiced", missN(F.paid))}
+        ${card("Creator costs", F.costs.t, `${usd(F.paidCosts.t)} paid · ${usd(F.toPay.t)} to pay`, missN(F.costs))}
+        ${card("Margin", F.marg.t, F.inv.t - F.credited > 0 ? `${pct(F.marg.t / (F.inv.t - F.credited))} of invoiced` : "after invoices and costs", missN(F.marg))}
+      </div>
+      <p class="muted small mn-note">Everything is in USD, at the exchange rate of the invoice date. Money sits in the quarter of its invoice date; a campaign's costs and margin sit in the quarter of its first invoice. Credit notes count in the quarter they are made.</p>
+      ${nMiss && missLines.length ? `<div class="panel mn-miss"><b class="small">Couldn't convert</b><p class="muted small" style="margin:2px 0 6px">These amounts have no exchange rate yet, so they are left out of the totals (never counted as zero):</p><ul>${missLines.map((l) => `<li>${l}</li>`).join("")}</ul></div>` : ""}
+      <div class="an-grid mn-grid">
+      <section class="an-card wide mn-card"><div class="an-head"><h3>By quarter</h3><span class="an-head-r"><span class="muted small">Click a quarter to look at it</span></span></div>
+        ${rowsQ.length ? `<div class="table-wrap an-camps-wrap"><table class="mn-table"><thead><tr><th>Quarter</th><th class="num">Invoiced</th><th class="num">Credited</th><th class="num">Paid by client</th><th class="num">Creator costs</th><th class="num">Margin</th><th class="num">Campaigns</th></tr></thead>
+          <tbody>${rowsQ.map(({ l, f }) => `<tr class="row-link${l === R.q ? " on" : ""}" data-q="${esc(l)}" tabindex="0"><td>${esc(l)}</td><td class="num">${cell(f.inv)}</td><td class="num">${f.credited ? `−${usd(f.credited)}` : "–"}</td><td class="num">${cell(f.paid)}</td><td class="num">${cell(f.costs)}</td><td class="num${f.marg.t < 0 ? " neg" : ""}">${cell(f.marg)}</td><td class="num">${f.n}</td></tr>`).join("")}
+          <tr class="mn-total"><td>Total</td><td class="num">${usd(tot.inv.t)}</td><td class="num">${tot.credited ? `−${usd(tot.credited)}` : "–"}</td><td class="num">${usd(tot.paid.t)}</td><td class="num">${usd(tot.costs.t)}</td><td class="num">${usd(tot.marg.t)}</td><td class="num">${tot.n}</td></tr></tbody></table></div>`
+          : `<p class="muted small an-empty" style="margin:0">No invoices or campaigns yet${R.market || R.dri ? " for this market or DRI" : ""}.</p>`}
+      </section>
+      <section class="an-card wide mn-card"><div class="an-head"><h3>Campaigns · ${esc(scopeName)}</h3><span class="an-head-r"><span class="muted small">${list.length} campaign${list.length === 1 ? "" : "s"}</span></span></div>
+        ${list.length ? `<div class="table-wrap an-camps-wrap"><table class="mn-table mn-camps"><thead><tr><th>Campaign</th><th>Market</th><th>DRI</th><th class="num">Invoiced</th><th class="num">Creator costs</th><th class="num">Margin</th><th>Result</th></tr></thead>
+          <tbody>${shown.map((r) => `<tr class="row-link" data-go="#/c/${esc(r.campaign_id)}" tabindex="0"><td><div class="an-cname">${esc(cname(r))}</div><div class="muted small">${esc(r.client ?? "")}</div></td><td>${esc(r.market ?? "")}</td><td>${esc(r.dri ?? "")}</td>
+            <td class="num">${val(r.invoiced_usd, r.invoiced, r.currency)}</td><td class="num">${costCell(r)}</td><td class="num${Number(r.margin_usd) < 0 ? " neg" : ""}">${val(r.margin_usd, r.margin, r.currency)}</td><td>${outcomeBadge(r.outcome) || `<span class="muted small">${esc({ active: "Running", draft: "Upcoming", on_hold: "On hold", finished: "Not answered" }[r.status] ?? "")}</span>`}</td></tr>`).join("")}</tbody></table></div>
+          ${list.length > 25 ? `<button type="button" class="link-btn small an-more" id="mn-all">${R.listAll ? "Show the first 25" : `Show all ${list.length}`}</button>` : ""}`
+          : `<p class="muted small an-empty" style="margin:0">No campaigns in this selection.</p>`}
+      </section>
+      ${sheetOnly.length ? `<section class="an-card wide mn-card"><div class="an-head"><h3>From the sheet (no invoice date in the OS)</h3><span class="an-head-r"><span class="muted small">${sheetOnly.length} campaign${sheetOnly.length === 1 ? "" : "s"} · ${usd(sheetPrice)} typed price</span></span></div>
+        <p class="muted small" style="margin:0 0 10px">These campaigns are only in the Campaign Overview sheet, with the numbers typed there. They are not in the quarters above, and they move in once the sheet is imported into the OS.</p>
+        <div class="table-wrap an-camps-wrap"><table class="mn-table mn-sheet"><thead><tr><th>Campaign</th><th class="num">Price</th><th class="num">Cost</th><th class="num">Margin</th><th>Invoice</th></tr></thead>
+          <tbody>${sheetShown.map((x) => `<tr><td><div class="an-cname">${esc(cname(x))}</div><div class="muted small">${esc(x.client)}${x.status ? ` · ${esc(x.status)}` : ""}</div></td><td class="num">${x.priceUsd != null ? usd(x.priceUsd) : "–"}</td><td class="num">${x.costUsd != null ? usd(x.costUsd) : "–"}</td><td class="num">${x.priceUsd != null && x.costUsd != null ? usd(x.priceUsd - x.costUsd) : "–"}</td><td>${x.paid ? "Paid" : x.invoiced ? "Invoiced" : `<span class="muted">Not invoiced</span>`}</td></tr>`).join("")}</tbody></table></div>
+        ${sheetOnly.length > 10 ? `<button type="button" class="link-btn small an-more" id="mn-sheet-all">${R.sheetAll ? "Show the first 10" : `Show all ${sheetOnly.length}`}</button>` : ""}
+      </section>` : ""}
+      </div>`;
+    const bind = () => {
+      const again = () => { saveR(); draw(); };
+      const pick = (id, key) => { const el = out.querySelector(id); if (el) el.onchange = () => { R[key] = el.value; R.listAll = false; again(); }; };
+      pick("#mn-q", "q"); pick("#mn-m", "market"); pick("#mn-d", "dri");
+      out.querySelectorAll("tr[data-q]").forEach((tr) => { const go2 = () => { R.q = tr.dataset.q; R.listAll = false; again(); }; tr.onclick = go2; tr.onkeydown = (e) => { if (e.key === "Enter") go2(); }; });
+      out.querySelector("#mn-all")?.addEventListener("click", () => { R.listAll = !R.listAll; again(); });
+      out.querySelector("#mn-sheet-all")?.addEventListener("click", () => { R.sheetAll = !R.sheetAll; again(); });
+    };
+    return { html, bind };
+  }
 
   function drillMatch(x, k, v) {
     if (k === "region") return v === "none" ? !REGIONS.some(([r]) => r === x.region) : x.region === v;
@@ -259,6 +418,24 @@ export async function renderAnalytics(app, sb, { isCurrent, go, parts = [] }) {
     return true;
   }
   function draw() {
+    // "Money" tab: real money. It has its own filters and numbers, so the sheet's filters, cards and charts stay out of the way.
+    const realOn = !drilled && st.tab === "real";
+    document.querySelector(".an-filters:not(.mn-filters)")?.toggleAttribute("hidden", realOn);
+    const sub = document.getElementById("an-sub");
+    if (sub && !drilled) sub.innerHTML = realOn ? "Real money from invoices, credit notes and creator payouts · amounts in USD at the rate of each invoice date" : `${esc(s.sheet ?? "Campaign Overview")} · ${all.length} campaigns · amounts in USD${rateDate ? ` at ECB rates from ${esc(rateDate)}` : ""} · click any chart to zoom in`;
+    if (realOn) {
+      const r = realMoney();
+      out.innerHTML = `${tabsHtml("real")}${r.html}`;
+      out.querySelectorAll("[data-antab]").forEach((b) => (b.onclick = () => { st.tab = b.dataset.antab; try { localStorage.setItem("an-tab", st.tab); } catch { /* ignore */ } draw(); }));
+      out.querySelectorAll("tr[data-go]").forEach((tr) => { tr.onclick = () => go(tr.dataset.go); tr.onkeydown = (e) => { if (e.key === "Enter") go(tr.dataset.go); }; });
+      r.bind();
+      return;
+    }
+    if (!all.length) {
+      out.innerHTML = `${tabsHtml(st.tab)}<div class="panel" style="margin-top:18px"><p class="muted" style="margin:0">The Campaign overview sheet has no campaigns yet, so the sheet-based views are empty. The <b>Money</b> tab shows the real numbers.</p></div>`;
+      out.querySelectorAll("[data-antab]").forEach((b) => (b.onclick = () => { st.tab = b.dataset.antab; try { localStorage.setItem("an-tab", st.tab); } catch { /* ignore */ } draw(); }));
+      return;
+    }
     const list = all.filter((x) =>
       (!st.period || (st.period.startsWith("m:") ? x.month === st.period.slice(2) : inQuarter(x.month, st.period))) &&
       (!st.region || x.region === st.region) && (!st.dri || x.dris.includes(st.dri)) && pairs.every(([k, v]) => drillMatch(x, k, v)));
@@ -349,7 +526,6 @@ export async function renderAnalytics(app, sb, { isCurrent, go, parts = [] }) {
     const vw = (id, d = "cols") => st.views[id] ?? d;
     const tab = st.tab;
     const show = (t) => drilled || tab === t;
-    const tabs = [["money", "Money"], ["clients", "Clients & markets"], ["team", "Team"], ["performance", "Performance"]];
     const hero = (label, value, sub, main = false) => `<div class="an-hero-card${main ? " main" : ""}"><div class="l">${esc(label)}</div><div class="n">${value}</div>${sub ? `<div class="d">${sub}</div>` : ""}</div>`;
     const marginBar = (m) => m == null ? `<span class="muted small">no cost yet</span>`
       : `<span class="an-mbar"><i class="${m < 0 ? "neg" : m < 0.3 ? "low" : ""}" style="width:${Math.max(2, Math.min(100, Math.abs(m) * 100))}%"></i></span><b class="${m < 0 ? "neg" : ""}">${pct(m)}</b>`;
@@ -366,9 +542,7 @@ export async function renderAnalytics(app, sb, { isCurrent, go, parts = [] }) {
         <span><b>${usdShort(booked - invoiced)}</b> still to invoice</span>
         <span><b>${usdShort(paid)}</b> paid</span>
       </div>
-      <div class="tabs an-tabs" role="tablist" aria-label="Analytics views"${drilled ? " hidden" : ""}>
-        ${tabs.map(([k, l]) => `<button type="button" role="tab" data-antab="${k}" aria-selected="${tab === k}">${l}</button>`).join("")}
-      </div>
+      ${tabsHtml(tab)}
       ${show("money") ? `
       <div class="an-grid">
         ${card({ id: "an-regions", wide: true, title: "By client market", note: vw("an-regions") === "pie" ? "Share of revenue" : "Costs and margin count only campaigns with a recorded cost", views: [["cols", "Columns"], ["pie", "Pie"]], view: vw("an-regions"),

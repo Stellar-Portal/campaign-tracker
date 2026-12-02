@@ -1,5 +1,6 @@
-// Money flags: the OS compares what was sold (budget), what was invoiced and who we invoice, and raises a flag
-// to the right person by itself. Shown on the campaign page and on the Invoices page ("Needs attention").
+// Money flags: the database compares what was sold (budget), what was invoiced and who we invoice, and raises a flag
+// to the right person by itself (view campaign_money_flags). This file fetches and words them. Shown on the campaign
+// page, My work and the Invoices page ("Needs attention").
 // Also the vendor form dialog (send the client a one-time form from invoice@stellarmusic.dk, or copy the link).
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -9,81 +10,86 @@ export const money = (v, cur) => {
   catch { return `${Number(v).toLocaleString("en")} ${cur ?? ""}`.trim(); }
 };
 const day = (d) => (d ? new Date(`${String(d).slice(0, 10)}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "");
-const today = () => new Date().toISOString().slice(0, 10);
-const LIVE = ["requested", "returned", "invoiced", "paid"];
-const DAY = 86400000;
+import { creditNoteDialog, outcomeDialog, onHoldDialog, outcomeLabel, campaignCreditNotesHtml, creditNotesBlock, cancelCreditNote } from "./credit-notes.js?v=20261202g";
 
-// Everything the flags need, for one campaign or all of them.
+// Everything the flags need, for one campaign or all of them. The flags themselves are worked out by the
+// database (view campaign_money_flags); this only fetches them and the campaigns they belong to.
 export async function loadMoney(sb, campaignId = null) {
-  let cq = sb.from("campaigns").select("id,artist,song,status,budget,currency,client,client_id,client_entity_id,client_contact_email,comms_owner,created_at,start_date");
-  let iq = sb.from("invoice_requests").select("id,campaign_id,status,amount,currency,client_entity_id,invoice_number,due_date,finance_note");
-  let vq = sb.from("vendor_requests").select("id,campaign_id,sent_to,emailed,email_error,created_at,expires_at,opened_at,submitted_at,sent_by").order("created_at", { ascending: false });
-  // The invoice plan (invoice-plan.js): which campaigns invoice later, what is still planned, and which parts are due.
-  let pq = sb.from("campaign_invoice_plan_state").select("campaign_id,parts,due_parts,next_due_on,upcoming_total,total,invoice_later");
-  let dq = sb.from("invoice_plan_part_status").select("campaign_id,label,amount,effective_currency,due_on,position").eq("status", "due").order("due_on").order("position");
-  if (campaignId) { cq = cq.eq("id", campaignId); iq = iq.eq("campaign_id", campaignId); vq = vq.eq("campaign_id", campaignId); pq = pq.eq("campaign_id", campaignId); dq = dq.eq("campaign_id", campaignId); }
-  const [c, i, v, p, d] = await Promise.all([cq, iq, vq, pq, dq]);
-  const by = (rows) => { const m = {}; for (const r of rows ?? []) (m[r.campaign_id] ??= []).push(r); return m; };
-  const due = by(d.data), plans = {};
-  for (const r of p.data ?? []) plans[r.campaign_id] = { ...r, due: due[r.campaign_id] ?? [] };
-  return { campaigns: c.data ?? [], invoices: by(i.data), vendors: by(v.data), plans };
+  let cq = sb.from("campaigns").select("id,artist,song,status,budget,currency,client,client_id,client_entity_id,client_contact_email,comms_owner,created_at,start_date,end_date,outcome,status_since");
+  let fq = sb.from("campaign_money_flags").select("*");
+  if (campaignId) { cq = cq.eq("id", campaignId); fq = fq.eq("campaign_id", campaignId); }
+  const [c, f] = await Promise.all([cq, fq]);
+  const flags = {};
+  for (const r of f.data ?? []) (flags[r.campaign_id] ??= []).push(r);
+  return { campaigns: c.data ?? [], flags };
 }
 
-// The flags for one campaign: { key, who: "dri" | "finance", text, act }.
-export function flagsFor(c, invs = [], vendors = [], plan = null) {
+// Turns the open flags of one campaign into { key, who: "dri" | "finance", text, act, row }.
+// `text` is safe HTML (everything typed by people is escaped).
+export function flagsFor(c, rows = []) {
   const out = [];
-  const live = invs.filter((r) => LIVE.includes(r.status));
-  const billed = live.filter((r) => ["invoiced", "paid"].includes(r.status));
-  const old = Date.now() - Date.parse(c.created_at ?? Date.now()) > 7 * DAY;
-  const budget = c.budget != null ? Number(c.budget) : null;
-  const openForm = vendors.find((v) => !v.submitted_at && Date.parse(v.expires_at) > Date.now());
-
-  // 1. Who do we invoice? (the campaign or one of its invoice requests has no exact invoicing company)
-  if (!c.client_entity_id || live.some((r) => !r.client_entity_id)) {
-    out.push(openForm
-      ? { key: "company", who: "dri", text: `Vendor form ${openForm.sent_to ? `sent to ${esc(openForm.sent_to)}` : "link made"} ${esc(day(openForm.created_at))}${openForm.opened_at ? ", opened" : ""}, not filled in yet.`, act: "vendor" }
-      : { key: "company", who: "dri", text: c.client_entity_id ? "An invoice request doesn't say which company to invoice yet." : "We don't know which company to invoice yet.", act: c.client_entity_id ? "invoices" : "vendor" });
-  }
-  // 2. Not invoiced yet (active or a week old, has a budget, no request). Not when the plan says "later" or has a part due (flag 6).
-  const planDue = plan?.due ?? [];
-  if (budget > 0 && !live.length && (c.status !== "draft" || old) && !plan?.invoice_later && !planDue.length) {
-    out.push({ key: "invoice", who: "dri", text: "Not invoiced yet.", act: "request" });
-  }
-  // 3. Finance sent a request back.
-  for (const r of live.filter((x) => x.status === "returned")) out.push({ key: "returned", who: "dri", text: `Finance sent the invoice request back${r.finance_note ? `: “${esc(r.finance_note)}”` : "."}`, act: "invoices" });
-  // 4. Budget and invoices don't match (only when everything is in the campaign's currency).
-  if (budget != null && billed.length && billed.every((r) => r.currency === (c.currency || "USD"))) {
-    const inv = billed.reduce((t, r) => t + Number(r.amount), 0), pending = live.filter((r) => ["requested", "returned"].includes(r.status)).reduce((t, r) => t + Number(r.amount), 0);
-    if (inv - budget > 1) out.push({ key: "credit", who: "finance", text: `Invoiced ${money(inv, c.currency)}, but the budget is now ${money(budget, c.currency)}: needs a credit note of ${money(inv - budget, c.currency)}.`, act: "invoices" });
-    else if (budget - inv - pending - Number(plan?.upcoming_total ?? 0) > 1) out.push({ key: "more", who: "dri", text: `Only ${money(inv, c.currency)} of the ${money(budget, c.currency)} budget is invoiced${pending ? ` (${money(pending, c.currency)} more requested)` : ""}.`, act: "request" });
-  }
-  // 5. Client hasn't paid by the due date.
-  for (const r of live.filter((x) => x.status === "invoiced" && x.due_date && x.due_date < today())) out.push({ key: "overdue", who: "finance", text: `Invoice ${r.invoice_number ? `#${esc(r.invoice_number)} ` : ""}was due ${esc(day(r.due_date))} and isn't marked paid.`, act: "invoices" });
-  // 6. A part of the invoice plan is due and has no request yet.
-  if (planDue.length) {
-    const names = planDue.map((x) => x.label || "a part");
-    out.push({ key: "plan", who: "dri", text: `Invoice due: ${esc(names.length > 2 ? `${names[0]} and ${names.length - 1} more` : names.join(", "))}.`, act: "plan" });
+  for (const r of rows ?? []) {
+    const d = r.detail ?? {}, cur = r.currency || c?.currency;
+    const add = (text, act) => out.push({ key: r.key, who: r.who, text, act, row: r });
+    switch (r.key) {
+      case "company":
+        if (d.form) add(`Vendor form ${d.form.sent_to ? `sent to ${esc(d.form.sent_to)}` : "link made"} ${esc(day(d.form.created_at))}${d.form.opened_at ? ", opened" : ""}, not filled in yet.`, "vendor");
+        else if (d.campaign_has_company) add("An invoice request doesn't say which company to invoice yet.", "invoices");
+        else add("We don't know which company to invoice yet.", "vendor");
+        break;
+      case "invoice": add("Not invoiced yet.", "request"); break;
+      case "returned": add(`Finance sent the invoice request back${d.finance_note ? `: “${esc(d.finance_note)}”` : "."}`, "invoices"); break;
+      case "credit": add(`Invoiced ${money(d.invoiced, cur)}, but the budget is now ${money(d.budget, cur)}: check and send finance a credit note of ${money(r.amount, cur)}.`, "credit"); break;
+      case "more": add(`Only ${money(d.invoiced, cur)} of the ${money(d.budget, cur)} budget is invoiced${Number(d.pending) > 0 ? ` (${money(d.pending, cur)} more requested)` : ""}.`, "request"); break;
+      case "overdue": add(`Invoice ${d.invoice_number ? `#${esc(d.invoice_number)} ` : ""}was due ${esc(day(d.due_date))} and isn't marked paid.`, "invoices"); break;
+      case "plan": {
+        const names = (d.labels ?? []).map((x) => x || "a part");
+        add(`Invoice due: ${esc(names.length > 2 ? `${names[0]} and ${names.length - 1} more` : names.join(", ") || "a part")}.`, "plan");
+        break;
+      }
+      case "credit_to_issue": add(`Credit note of ${money(r.amount, cur)} to make for invoice ${d.invoice_number ? `#${esc(d.invoice_number)}` : "(no number)"} · ${esc(reasonText(d.reason))} · from ${esc(String(d.sent_by ?? "").split("@")[0])}`, "invoices"); break;
+      case "did_it_run": add(`Ended ${esc(day(d.end_date ?? c?.end_date))}: did it run?`, "outcome"); break;
+      case "on_hold_long": add(`On hold for ${esc(d.days)} days: keep the ${money(d.left, cur)} left, or close it and credit the rest`, "onhold"); break;
+      default: break;
+    }
   }
   return out;
 }
+const reasonText = (k) => ({ didnt_run: "Didn't run", stopped_early: "Stopped early", budget_lowered: "Budget lowered", other: "Other" }[k] ?? k ?? "");
 
-// The banner on a campaign page.
-export async function mountMoneyFlags(box, sb, c, { toast, requestInvoice, refresh }) {
+// The banner on a campaign page (flags, the campaign's credit notes, and the outcome badge in the header).
+export async function mountMoneyFlags(box, sb, c, { toast, requestInvoice, refresh } = {}) {
   if (!box) return;
-  const m = await loadMoney(sb, c.id);
+  const [m, notes, email] = await Promise.all([
+    loadMoney(sb, c.id),
+    campaignCreditNotesHtml(sb, c.id).catch(() => []),
+    sb.auth.getSession().then((x) => x.data.session?.user?.email?.toLowerCase() ?? null).catch(() => null),
+  ]);
   const camp = m.campaigns[0];
   if (!box.isConnected || !camp) return;
-  const flags = flagsFor(camp, m.invoices[c.id], m.vendors[c.id], m.plans[c.id]);
-  if (!flags.length) { box.innerHTML = ""; return; }
+  const chip = document.getElementById("outcome-chip");
+  if (chip) { chip.hidden = !camp.outcome; chip.textContent = outcomeLabel(camp.outcome); chip.className = `key-chip outcome-chip oc-${camp.outcome ?? ""}`; }
+  const flags = flagsFor(camp, m.flags[c.id]);
+  if (!flags.length && !notes.length) { box.innerHTML = ""; return; }
   const btn = (f) => f.act === "vendor" ? `<button type="button" data-mf="vendor">Vendor form</button>`
     : f.act === "request" ? `<button type="button" data-mf="request">Request invoice</button>`
     : f.act === "plan" ? `<button type="button" data-mf="plan">Invoice plan</button>`
+    : f.act === "credit" ? `<button type="button" data-mf="credit">Credit note…</button>`
+    : f.act === "outcome" ? `<button type="button" data-mf="outcome">Answer</button>`
+    : f.act === "onhold" ? `<button type="button" data-mf="onhold">Decide</button>`
     : `<a href="#/invoices" class="mf-link">Open in Invoices</a>`;
-  box.innerHTML = `<div class="mflags" role="status">${flags.map((f) => `<div class="mflag ${f.who}">
-    <span class="mf-who">${f.who === "finance" ? "Finance" : "To do"}</span><span class="mf-text">${f.text}</span>${btn(f)}</div>`).join("")}</div>`;
-  box.querySelectorAll('[data-mf="vendor"]').forEach((b) => (b.onclick = () => vendorFormDialog(sb, camp, { toast, onDone: () => mountMoneyFlags(box, sb, c, { toast, requestInvoice, refresh }) })));
+  box.innerHTML = `${flags.length ? `<div class="mflags" role="status">${flags.map((f, i) => `<div class="mflag ${f.who}">
+    <span class="mf-who">${f.who === "finance" ? "Finance" : "To do"}</span><span class="mf-text">${f.text}</span>${btn(f).replace("<button ", `<button data-i="${i}" `)}</div>`).join("")}</div>` : ""}${creditNotesBlock(notes, email)}`;
+  const again = () => mountMoneyFlags(box, sb, c, { toast, requestInvoice, refresh });
+  const done = () => { again(); refresh?.(); };
+  const camp2 = { ...c, ...camp };
+  box.querySelectorAll('[data-mf="vendor"]').forEach((b) => (b.onclick = () => vendorFormDialog(sb, camp, { toast, onDone: again })));
   box.querySelectorAll('[data-mf="request"]').forEach((b) => (b.onclick = () => requestInvoice?.()));
   box.querySelectorAll('[data-mf="plan"]').forEach((b) => (b.onclick = () => document.getElementById("invplan")?.scrollIntoView({ behavior: "smooth", block: "nearest" })));
+  box.querySelectorAll('[data-mf="credit"]').forEach((b) => (b.onclick = () => creditNoteDialog(sb, camp2, { amount: flags[b.dataset.i]?.row?.amount, reason: "budget_lowered", toast, onDone: again })));
+  box.querySelectorAll('[data-mf="outcome"]').forEach((b) => (b.onclick = () => outcomeDialog(sb, camp2, { toast, onDone: done })));
+  box.querySelectorAll('[data-mf="onhold"]').forEach((b) => (b.onclick = () => { const r = flags[b.dataset.i]?.row; onHoldDialog(sb, camp2, { left: r?.detail?.left != null ? Number(r.detail.left) : null, days: r?.detail?.days ?? null, toast, onDone: done }); }));
+  box.querySelectorAll("[data-cn-cancel]").forEach((b) => (b.onclick = () => cancelCreditNote(sb, { id: b.dataset.cnCancel }, { toast, onDone: again })));
 }
 
 // "Vendor form": email the client a one-time form from invoice@stellarmusic.dk, or copy the link.

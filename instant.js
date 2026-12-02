@@ -66,6 +66,8 @@ export function clearKept() {
   MEM.clear(); dirty.clear(); owner = null;
   try { indexedDB.deleteDatabase(DB); } catch { /* ignore */ }
 }
+// A read that must never come from the kept answers (e.g. a one-time prompt after sign-in).
+export function freshRead(b) { b.__fresh = true; return b; }
 export function markWrite() { netFirstUntil = Date.now() + NET_FIRST_MS; onWrite(); }
 
 async function swr(key, run, redraw = true) {
@@ -93,6 +95,7 @@ async function swr(key, run, redraw = true) {
 function keepThen(b, redraw = true) {
   const protoThen = Object.getPrototypeOf(b).then;
   b.then = function (onF, onR) {
+    if (this.__fresh) return protoThen.call(this, onF, onR);   // freshRead(): always ask the server
     const h = this.headers ?? {}, get = (n) => (typeof h.get === "function" ? h.get(n) : h[n]) ?? "";
     const key = `${this.method} ${String(this.url)} ${get("Accept")} ${get("Prefer")} ${this.body ? JSON.stringify(this.body) : ""}`;
     return swr(key, () => protoThen.call(this, (r) => r), redraw).then(onF, onR);

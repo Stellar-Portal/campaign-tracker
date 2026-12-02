@@ -1,9 +1,10 @@
 // Invoicing: campaign managers request an invoice from the campaign page; finance works through the
 // requests here, sends the invoice from e-conomic and records it; payment is recorded when the label pays.
 // Statuses: requested → invoiced → paid (or returned to the requester / cancelled).
-import { confirmDialog } from "./dialog.js?v=20261202f";
-import { entitiesOf, loadMoney, flagsFor } from "./money.js?v=20261202f";
-import { loadPlan, isOpen } from "./invoice-plan.js?v=20261202f";
+import { confirmDialog } from "./dialog.js?v=20261202g";
+import { entitiesOf, loadMoney, flagsFor } from "./money.js?v=20261202g";
+import { loadPlan, isOpen } from "./invoice-plan.js?v=20261202g";
+import { creditNoteDialog, mountCreditNotes } from "./credit-notes.js?v=20261202g";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const money = (v, cur) => {
@@ -296,7 +297,8 @@ export async function renderInvoices(app, sb, { isCurrent, go, toast }) {
   const camps = Object.fromEntries((campRes.data ?? []).map((c) => [c.id, c]));
   const ents = entRes.data ?? [], entOf = (id) => ents.find((e) => e.id === id) ?? null;
   // Every campaign's open money flags (money.js), finance's first.
-  const attention = moneyRes.campaigns.flatMap((c) => flagsFor(c, moneyRes.invoices[c.id], moneyRes.vendors[c.id], moneyRes.plans[c.id]).map((f) => ({ ...f, c })))
+  // (Credit notes waiting for finance have their own "Credit notes" box below, so they are left out here.)
+  const attention = moneyRes.campaigns.flatMap((c) => flagsFor(c, moneyRes.flags[c.id]).filter((f) => f.key !== "credit_to_issue").map((f) => ({ ...f, c })))
     .sort((a, b) => (a.who === b.who ? 0 : a.who === (who.finance ? "finance" : "dri") ? -1 : 1));
   const attentionHtml = () => !attention.length ? "" : `<details class="panel inv-att"${attention.some((a) => a.who === "finance") && who.finance ? " open" : ""}>
     <summary><b>Needs attention</b> <span class="inv-count">${attention.length}</span><span class="muted small"> · flags the OS raises by itself; they clear when the numbers line up</span></summary>
@@ -325,6 +327,7 @@ export async function renderInvoices(app, sb, { isCurrent, go, toast }) {
         <div class="an-hero-card${late.length ? " inv-late" : ""}"><div class="l">Overdue</div><div class="n">${late.length}</div><div class="d">${late.length ? `${sum(late)} past the due date` : "Nothing overdue"}</div></div>
       </div>
       ${attentionHtml()}
+      <div id="inv-credits"></div>
       <div class="tabs an-tabs" role="tablist">${tabs.map(([k, l]) => `<button type="button" role="tab" data-itab="${k}" aria-selected="${st.tab === k}">${l}${k === "review" && review.length ? ` <span class="inv-count">${review.length}</span>` : ""}</button>`).join("")}</div>
       ${!list.length ? `<div class="panel" style="margin-top:18px"><p class="muted" style="margin:0">${st.tab === "review" ? "No requests waiting. Campaign managers request invoices from a campaign's page (<b>Request invoice</b>)." : "Nothing here yet."}</p></div>` : `
       <div class="inv-split">
@@ -339,6 +342,7 @@ export async function renderInvoices(app, sb, { isCurrent, go, toast }) {
     app.querySelectorAll("[data-sel]").forEach((b) => (b.onclick = () => { st.sel = b.dataset.sel; draw(); if (innerWidth < 900) document.getElementById("inv-detail")?.scrollIntoView({ behavior: "smooth" }); }));
     app.querySelector("#inv-team")?.addEventListener("click", teamDialog);
     if (sel) bindDetail(sel);
+    mountCreditNotes(document.getElementById("inv-credits"), sb, { toast, nameOf: (id) => { const c = camps[id]; return c ? `${c.artist ?? "Untitled"}${c.song ? ` – ${c.song}` : ""}` : "Deleted campaign"; } });
   }
 
   function detailHtml(r) {
@@ -392,6 +396,7 @@ export async function renderInvoices(app, sb, { isCurrent, go, toast }) {
             <div class="inv-do-row"><button type="submit" class="primary">Mark as paid</button></div>
           </form>` : ""}
         ${canFin && r.status === "paid" ? `<button type="button" class="link-btn small" id="inv-unpay">Undo paid</button>` : ""}
+        ${["invoiced", "paid"].includes(r.status) ? `<div class="inv-do-row"><button type="button" id="inv-credit">Credit note…</button><span class="muted small">Prepare a credit note for finance to make. Nothing is sent until you click Send to finance.</span></div>` : ""}
         ${(mine || canFin) && ["requested", "returned"].includes(r.status) ? `<div class="inv-do-row">${mine && r.status === "returned" ? `<button type="button" class="primary" id="inv-resubmit">Resubmit to finance</button>` : ""}<button type="button" class="danger-lite" id="inv-cancel">Cancel request</button></div>` : ""}
         ${!canFin && r.status === "requested" ? `<p class="muted small">Waiting for finance.</p>` : ""}
       </div>
@@ -433,6 +438,7 @@ export async function renderInvoices(app, sb, { isCurrent, go, toast }) {
     if (paid) paid.onsubmit = (e) => { e.preventDefault(); save(r, { status: "paid", paid_on: paid.date.value, paid_amount: num(paid.amt.value), marked_paid_by: who.email }, "Marked as paid"); };
     app.querySelector("#inv-portal")?.addEventListener("change", (e) => save(r, { portal_uploaded_at: e.target.checked ? new Date().toISOString() : null }, e.target.checked ? "Marked as uploaded" : null));
     app.querySelector("#inv-unpay")?.addEventListener("click", () => save(r, { status: "invoiced", paid_on: null, paid_amount: null, marked_paid_by: null }, "Back to invoiced"));
+    app.querySelector("#inv-credit")?.addEventListener("click", () => creditNoteDialog(sb, { id: r.campaign_id, ...(camps[r.campaign_id] ?? {}) }, { requestId: r.id, toast, onDone: () => draw() }));
     app.querySelector("#inv-resubmit")?.addEventListener("click", () => save(r, { status: "requested" }, "Resubmitted to finance"));
     app.querySelector("#inv-cancel")?.addEventListener("click", async () => {
       if (await confirmDialog({ title: `Cancel ${refOf(r)}?`, body: "Finance won't invoice it. You can request a new invoice from the campaign page.", confirm: "Cancel request" })) save(r, { status: "cancelled" }, "Request cancelled");

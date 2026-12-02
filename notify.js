@@ -16,6 +16,11 @@ export const ago = (iso) => {
 // Only in-app hashes are followed.
 export const safeLink = (l) => (/^#\/[A-Za-z0-9_\-\/]*$/.test(String(l ?? "")) ? String(l) : "");
 
+// Where an alert goes when it has no link of its own, and a short label for the newer kinds.
+const KIND_LINK = { credit_note: "#/invoices", quarter_check: "#/quarter-check", quarter_check_recap: "#/quarter-check" };
+const KIND_LABEL = { credit_note: "Credit note", quarter_check: "Quarterly check", quarter_check_recap: "Check recap" };
+export const alertLink = (a) => safeLink(a?.link) || KIND_LINK[a?.kind] || "";
+
 let S = null;   // { sb, email, items, channel, poll, live, wrap, btn, panel, onVis }
 
 function unread() { return S ? S.items.filter((n) => !n.read_at).length : 0; }
@@ -31,9 +36,9 @@ function drawPanel() {
   if (!S) return;
   const n = unread();
   S.panel.innerHTML = `<div class="bell-head"><b>Alerts</b>${n ? `<button type="button" class="link-btn small" id="bell-all">Mark all read</button>` : ""}</div>
-    <div class="bell-list">${S.items.length ? S.items.map((a) => `<button type="button" class="bell-item${a.read_at ? "" : " unread"}" data-id="${esc(a.id)}" data-link="${esc(safeLink(a.link))}">
+    <div class="bell-list">${S.items.length ? S.items.map((a) => `<button type="button" class="bell-item${a.read_at ? "" : " unread"}" data-id="${esc(a.id)}" data-link="${esc(alertLink(a))}">
         <span class="bell-dot" aria-hidden="true"></span>
-        <span class="bell-txt"><b>${esc(a.title)}</b>${a.body ? `<span class="bell-body">${esc(a.body)}</span>` : ""}<span class="bell-time">${esc(ago(a.created_at))}</span></span>
+        <span class="bell-txt">${KIND_LABEL[a.kind] ? `<span class="bell-kind">${esc(KIND_LABEL[a.kind])}</span>` : ""}<b>${esc(a.title)}</b>${a.body ? `<span class="bell-body">${esc(a.body)}</span>` : ""}<span class="bell-time">${esc(ago(a.created_at))}</span></span>
       </button>`).join("") : `<p class="muted bell-empty">Nothing here yet. You'll see new drafts, mentions and invoice updates for your campaigns.</p>`}</div>`;
   S.panel.querySelector("#bell-all")?.addEventListener("click", markAll);
   S.panel.querySelectorAll(".bell-item").forEach((b) => (b.onclick = () => open(b.dataset.id, b.dataset.link)));

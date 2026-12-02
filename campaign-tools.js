@@ -1,7 +1,8 @@
 // Campaign page tools: "Duplicate…" (a new draft built from an existing campaign) and the wrap-up checklist
 // (what is still open when a campaign ends). Team pages only; nothing here is ever sent to clients.
-import { money } from "./money.js?v=20261202f";
-import { confirmDialog } from "./dialog.js?v=20261202f";
+import { money } from "./money.js?v=20261202g";
+import { confirmDialog } from "./dialog.js?v=20261202g";
+import { afterStatusChange } from "./credit-notes.js?v=20261202g";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -165,6 +166,8 @@ export async function mountWrapup(box, sb, c, { toast, force = false, open = fal
       const { error } = await sb.from("campaigns").update({ status: "finished" }).eq("id", c.id);
       if (error) { btn.disabled = false; toast?.(error.message); return; }
       toast?.(`${c.artist} marked as completed`);
+      // "Did it run?" (and a credit note if it didn't) before the page redraws.
+      await afterStatusChange(sb, c, c.status, "finished", { toast, onDone: () => {} });
       onFinished?.();
     });
   };

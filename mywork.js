@@ -1,7 +1,8 @@
 // My work (#/me): what needs the signed-in person right now, on the campaigns they run (DRI or runner).
 // Sections only appear when they have something in them. Everything links to the exact place.
-import { loadMoney, flagsFor, money } from "./money.js?v=20261202f";
-import { ago, safeLink, openBell } from "./notify.js?v=20261202f";
+import { loadMoney, flagsFor, money } from "./money.js?v=20261202g";
+import { ago, alertLink, openBell } from "./notify.js?v=20261202g";
+import { openItemsFor } from "./quarter-check.js?v=20261202g";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const todayIso = () => new Date().toISOString().slice(0, 10);
@@ -34,15 +35,16 @@ export async function renderMyWork(app, sb, { isCurrent }) {
   const deckRows = await sb.from("decks").select("id,title").eq("created_by", email);
   const deckIds = (deckRows.data ?? []).map((d) => d.id);
 
-  const [drafts, payouts, requests, moneyData, alerts, unreadN, access, finReqs] = await Promise.all([
+  const [drafts, payouts, requests, moneyData, alerts, unreadN, access, finReqs, qcheck] = await Promise.all([
     ids.length ? sb.from("creator_drafts").select("id,campaign_id").eq("status", "submitted").in("campaign_id", ids) : { data: [] },
     ids.length ? sb.from("payout_rows").select("campaign_id,status,amount,videos,price_per_video").in("campaign_id", ids) : { data: [] },
     sb.from("invoice_requests").select("id,ref,campaign_id,status,amount,currency,client,requested_by,requested_at,finance_note").in("status", ["requested", "returned"]),
-    ids.length ? loadMoney(sb) : { invoices: {}, vendors: {}, plans: {} },
+    ids.length ? loadMoney(sb) : { flags: {} },
     sb.from("notifications").select("*").is("read_at", null).order("created_at", { ascending: false }).limit(5),
     sb.from("notifications").select("id", { count: "exact", head: true }).is("read_at", null),
     deckIds.length ? sb.from("deck_access_requests").select("id,deck_id,email,created_at").eq("status", "pending").in("deck_id", deckIds) : { data: [] },
     finance ? sb.from("invoice_requests").select("id,ref,campaign_id,amount,currency,client,requested_by,requested_at").eq("status", "requested").order("requested_at") : { data: [] },
+    openItemsFor(sb),
   ]);
   if (!isCurrent()) return;
 
@@ -63,14 +65,19 @@ export async function renderMyWork(app, sb, { isCurrent }) {
     if (r.status !== "returned" || !(c || r.requested_by === email)) continue;
     need.push(row("#/invoices", ["back", "Sent back"], `${esc(refOf(r))} was sent back`, `${c ? `${esc(label(c))}` : esc(r.client ?? "")}${r.finance_note ? ` · “${esc(r.finance_note)}”` : ""}`, esc(money(r.amount, r.currency))));
   }
-  // Parts of an invoice plan that are due and have no request yet (invoice-plan.js).
+  // Quarterly check: campaigns this person still has to confirm.
+  if (qcheck) need.push(row("#/quarter-check", ["check", "Check"], `Quarterly check: ${plural(qcheck.n, "campaign", "campaigns")} to confirm`, esc(qcheck.label)));
+  // Parts of an invoice plan that are due and have no request yet (invoice-plan.js): one row per part, from the plan flag.
   for (const c of live) {
-    for (const p of moneyData.plans?.[c.id]?.due ?? []) {
-      need.push(row(`#/c/${c.id}`, ["todo", "Invoice due"], `Invoice due: ${esc(p.label || "a part")}`, esc(label(c)), esc(money(p.amount, p.effective_currency || c.currency))));
+    for (const f of moneyData.flags?.[c.id] ?? []) {
+      if (f.key !== "plan") continue;
+      for (const p of f.detail?.parts ?? []) {
+        need.push(row(`#/c/${c.id}`, ["todo", "Invoice due"], `Invoice due: ${esc(p.label || "a part")}`, esc(label(c)), esc(money(p.amount, p.currency || c.currency))));
+      }
     }
   }
   for (const c of live) {
-    for (const f of flagsFor(c, moneyData.invoices[c.id], moneyData.vendors[c.id], moneyData.plans?.[c.id])) {
+    for (const f of flagsFor(c, moneyData.flags?.[c.id])) {
       if (f.key === "returned" || f.key === "plan" || (f.who === "finance" && !finance)) continue;   // sent-back requests and due plan parts have their own rows
       need.push(row(f.act === "invoices" ? "#/invoices" : `#/c/${c.id}`, [f.who === "finance" ? "fin" : "todo", f.who === "finance" ? "Finance" : "To do"], f.text, esc(label(c))));
     }
@@ -95,7 +102,7 @@ export async function renderMyWork(app, sb, { isCurrent }) {
   });
 
   // ----- Alerts -----
-  const al = (alerts.data ?? []).map((a) => `<a class="mw-row mw-alert" href="${esc(safeLink(a.link) || "#/me")}" data-read="${esc(a.id)}">
+  const al = (alerts.data ?? []).map((a) => `<a class="mw-row mw-alert" href="${esc(alertLink(a) || "#/me")}" data-read="${esc(a.id)}">
     <span class="bell-dot" aria-hidden="true"></span><span class="mw-main"><b>${esc(a.title)}</b>${a.body ? `<span class="muted small mw-clip">${esc(a.body)}</span>` : ""}</span><span class="mw-right muted small">${esc(ago(a.created_at))}</span></a>`);
 
   // ----- My campaigns (active) -----
