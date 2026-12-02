@@ -2767,3 +2767,14 @@ a.inv-pill:hover { text-decoration: underline; }
 .crx-bxa { display: flex; gap: 10px; flex: none; }
 .crx-rep { margin: 0 0 8px; } .crx-rep summary { cursor: pointer; font-weight: 600; }
 .crx-rep label { display: block; margin: 10px 0; }
+
+/* "Add to client list" (deck viewer → person at a company) */
+.cl-picks { display: grid; gap: 6px; max-height: 280px; overflow: auto; margin: 4px 0 8px; }
+.po-dialog label.cl-pick { display: flex; gap: 10px; align-items: flex-start; margin: 0; padding: 8px 10px; border: 1px solid var(--hairline); border-radius: var(--r-md); cursor: pointer; overflow-wrap: anywhere; font-weight: 400; font-size: 14px; }
+.po-dialog label.cl-pick input { width: auto; margin: 3px 0 0; flex: none; }
+.po-dialog label.check { display: flex; gap: 8px; align-items: flex-start; font-weight: 400; }
+.po-dialog label.check input { width: auto; margin: 2px 0 0; flex: none; }
+.cl-pick:has(input:checked) { border-color: var(--accent); background: var(--accent-tint); }
+.cl-more summary { cursor: pointer; margin: 6px 0; }
+.cl-more input[type=search] { width: 100%; margin: 6px 0 8px; }
+.dk-addcl { margin-top: 10px; }

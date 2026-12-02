@@ -1,7 +1,7 @@
 // My work (#/me): what needs the signed-in person right now, on the campaigns they run (DRI or runner).
 // Sections only appear when they have something in them. Everything links to the exact place.
-import { loadMoney, flagsFor, money } from "./money.js?v=20261202a";
-import { ago, safeLink, openBell } from "./notify.js?v=20261202a";
+import { loadMoney, flagsFor, money } from "./money.js?v=20261202b";
+import { ago, safeLink, openBell } from "./notify.js?v=20261202b";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const todayIso = () => new Date().toISOString().slice(0, 10);

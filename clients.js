@@ -5,10 +5,10 @@
 // whose "Invoicing Entity" is its name or another spelling.
 // Routes: #/clients (companies), #/clients/co/<company id>, #/clients/<client id> (team). Team only; the client-facing
 // share function never reads these tables.
-import { confirmDialog } from "./dialog.js?v=20261202a";
-import { esc, flag, regionName } from "./report.js?v=20261202a";
-import { statusPill } from "./invoices.js?v=20261202a";
-import { statusLabel } from "./sheet-lists.js?v=20261202a";
+import { confirmDialog } from "./dialog.js?v=20261202b";
+import { esc, flag, regionName } from "./report.js?v=20261202b";
+import { statusPill } from "./invoices.js?v=20261202b";
+import { statusLabel } from "./sheet-lists.js?v=20261202b";
 
 export const MARKETS = ["West", "Central", "East"];
 const TYPES = ["Major", "Indie", "Other"];
@@ -93,7 +93,94 @@ export async function loadClients(sb) {
     const hits = companyByName.get(low(entity)) ?? [];
     return hits.find((x) => client && (x.client_id === client.id || (x.also_clients ?? []).includes(client.id))) ?? hits[0] ?? null;
   };
-  return { clients, groups, byId, groupById, findByName, matchRow, matchEmail, companies, companyById, matchCompany };
+  // "Add to client list" for a deck viewer: the companies this email most likely belongs to. A domain only one
+  // client uses, or the domain of a company's invoice email, comes first; otherwise every company of the label
+  // group that shares the domain. Personal email (gmail.com…) never suggests anything.
+  const suggestFor = (email) => {
+    const d = domainOf(email), out = new Map();
+    const add = (cl, co = null) => { if (cl && !out.has(co ? co.id : `c:${cl.id}`)) out.set(co ? co.id : `c:${cl.id}`, { key: co ? co.id : `c:${cl.id}`, client: cl, company: co }); };
+    const addClient = (cl) => (cl.entities.length ? cl.entities.forEach((co) => add(cl, co)) : add(cl));
+    if (!d || FREE_MAIL.has(d)) return { domain: d, free: true, picks: [], own: null, group: null };
+    const own = byDomain.get(d) ?? null, group = groupByDomain.get(d) ?? null;
+    if (own) addClient(own);
+    for (const co of companies) if (low(co.invoice_email).split(/[\s,;]+/).some((x) => domainOf(x) === d)) add(byId.get(co.client_id), co);
+    // A domain the whole label shares (umusic.com) can be any of its offices: offer them all, never guess one.
+    if (!own && group) for (const cl of clients.filter((x) => x.group_id === group.id)) addClient(cl);
+    return { domain: d, free: false, picks: [...out.values()], own, group };
+  };
+  // Everything a person can be added to: every company, plus clients that have no company yet.
+  const allPicks = () => [...companies.map((co) => ({ key: co.id, client: byId.get(co.client_id), company: co })).filter((x) => x.client),
+    ...clients.filter((x) => !x.entities.length).map((cl) => ({ key: `c:${cl.id}`, client: cl, company: null }))];
+  return { clients, groups, byId, groupById, findByName, matchRow, matchEmail, companies, companyById, matchCompany, suggestFor, allPicks };
+}
+
+// Personal email providers: their domain says nothing about which client someone works for.
+const FREE_MAIL = new Set(["gmail.com", "googlemail.com", "hotmail.com", "hotmail.co.uk", "outlook.com", "live.com", "msn.com", "yahoo.com",
+  "yahoo.co.uk", "yahoo.co.jp", "icloud.com", "me.com", "mac.com", "aol.com", "proton.me", "protonmail.com", "gmx.com", "gmx.de", "gmx.net",
+  "web.de", "qq.com", "163.com", "126.com", "naver.com", "daum.net", "mail.ru", "yandex.ru", "stellarmusic.dk"]);
+
+// ---------- "Add to client list": save a deck viewer as a person at the right company ----------
+// The OS suggests the company from the email (see suggestFor); nothing is saved until someone picks one and clicks Add.
+export function addPersonDialog(sb, data, email) {
+  return new Promise((resolve) => {
+    const em = low(email).trim(), sug = data.suggestFor(em), all = data.allPicks();
+    const label = (p) => p.company
+      ? `<b>${esc(p.company.legal_name)}</b> <span class="muted small">${esc([officeOf(p.company), p.client.name].filter(Boolean).join(" · "))}</span>`
+      : `<b>${esc(p.client.name)}</b> <span class="muted small">no invoicing company yet</span>`;
+    let sel = sug.picks.length === 1 ? sug.picks[0].key : null;
+    const radio = (p) => `<label class="cl-pick"><input type="radio" name="ap-pick" value="${esc(p.key)}"${p.key === sel ? " checked" : ""}><span>${label(p)}</span></label>`;
+    const intro = sug.picks.length === 1 ? "This email belongs to:"
+      : sug.picks.length ? "This email belongs to one of these. Pick the right one:"
+      : sug.free ? `@${esc(sug.domain)} is a personal email, so the OS can't tell where they work. Pick the company:`
+      : `The OS doesn't know @${esc(sug.domain)} yet. Pick the company:`;
+    const canDomain = !sug.free && !sug.own && !sug.group && sug.domain;
+    const d = document.createElement("dialog");
+    d.className = "po-dialog cl-addp";
+    d.innerHTML = `<form method="dialog" novalidate>
+      <h2>Add to client list</h2>
+      <p class="muted small" style="margin-top:0">${esc(em)}</p>
+      <label>Name <input name="ap-name" placeholder="Optional" autocomplete="off"></label>
+      <p class="small" style="margin:14px 0 6px">${intro}</p>
+      ${sug.picks.length ? `<div class="cl-picks">${sug.picks.map(radio).join("")}</div>` : ""}
+      ${(() => {
+        const search = `<input type="search" id="ap-q" placeholder="Search company or client" aria-label="Search company or client" autocomplete="off"><div class="cl-picks" id="ap-list"></div>`;
+        return sug.picks.length ? `<details class="cl-more"><summary class="small">None of these? Pick another company</summary>${search}</details>` : `<div class="cl-more">${search}</div>`;
+      })()}
+      ${canDomain ? `<label class="check"><input type="checkbox" id="ap-dom"><span>Everyone from @${esc(sug.domain)} is <b id="ap-dom-n">this client</b> (future viewers match by themselves)</span></label>` : ""}
+      <p class="inv-warn-text small" id="ap-err" role="alert"></p>
+      <div class="actions"><button type="button" class="primary" id="ap-ok">Add</button><button type="button" id="ap-no">Cancel</button></div></form>`;
+    document.body.append(d);
+    const byKey = new Map([...sug.picks, ...all].map((p) => [p.key, p]));
+    const $ = (q) => d.querySelector(q);
+    const sync = () => { const p = byKey.get(sel); if ($("#ap-dom-n")) $("#ap-dom-n").textContent = p ? p.client.name : "this client"; };
+    const drawList = () => {
+      const q = low($("#ap-q").value).trim();
+      const hits = all.filter((p) => !q || [p.company?.legal_name, ...(p.company?.aliases ?? []), p.client.name, ...(p.client.aliases ?? []), p.company?.city].some((x) => low(x).includes(q)))
+        .sort((a, b) => (a.company?.legal_name ?? a.client.name).localeCompare(b.company?.legal_name ?? b.client.name));
+      $("#ap-list").innerHTML = hits.slice(0, 40).map(radio).join("") + (hits.length > 40 ? `<p class="muted small">${hits.length - 40} more: type to narrow it down.</p>` : "")
+        + (!hits.length ? `<p class="muted small">Nothing matches. Add the company on the Clients page first (it should be in e-conomic).</p>` : "");
+    };
+    drawList(); sync();
+    d.addEventListener("change", (e) => { if (e.target.name === "ap-pick") { sel = e.target.value; d.querySelectorAll("[name=ap-pick]").forEach((r) => (r.checked = r.value === sel)); sync(); } });
+    $("#ap-q").oninput = drawList;
+    const done = (v) => { d.close(); d.remove(); resolve(v); };
+    $("#ap-no").onclick = () => done(null);
+    d.addEventListener("cancel", (e) => { e.preventDefault(); done(null); });
+    $("#ap-ok").onclick = async () => {
+      const p = byKey.get(sel);
+      if (!p) { $("#ap-err").textContent = "Pick the company first."; return; }
+      $("#ap-ok").disabled = true;
+      try {
+        const name = d.querySelector("[name=ap-name]").value.trim() || null;
+        const had = p.client.people.find((x) => low(x.email) === em);
+        throwIf(had ? await sb.from("client_contacts").update({ entity_id: p.company?.id ?? null, ...(name ? { name } : {}) }).eq("id", had.id)
+          : await sb.from("client_contacts").insert({ client_id: p.client.id, entity_id: p.company?.id ?? null, name, email: em }));
+        if ($("#ap-dom")?.checked) throwIf(await sb.from("clients").update({ email_domains: [...new Set([...(p.client.email_domains ?? []), sug.domain])] }).eq("id", p.client.id));
+        done({ client: p.client, company: p.company });
+      } catch (err) { $("#ap-err").textContent = err.message || String(err); $("#ap-ok").disabled = false; }
+    };
+    d.showModal();
+  });
 }
 
 // The Campaign Overview sheet's rows, read from the last sync.
@@ -518,7 +605,7 @@ async function renderClient(app, sb, ctx, id) {
 
     <section class="cl-sec"><div class="cl-sec-head"><h2>People</h2><button type="button" id="cl-addp">Add person</button></div>
       ${c.people.length ? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Market</th><th></th></tr></thead><tbody>
-        ${c.people.map((p) => `<tr><td><b>${esc(p.name || "–")}</b>${p.notes ? `<div class="muted small">${esc(p.notes)}</div>` : ""}</td><td>${p.email ? `<a href="mailto:${esc(p.email)}">${esc(p.email)}</a>` : "–"}${p.phone ? `<div class="muted small">${esc(p.phone)}</div>` : ""}</td><td>${esc(p.role || "–")}</td><td>${esc(p.market || "–")}</td>
+        ${c.people.map((p) => `<tr><td><b>${esc(p.name || "–")}</b>${data.companyById.get(p.entity_id) ? `<div class="muted small">${esc([data.companyById.get(p.entity_id).legal_name, data.companyById.get(p.entity_id).city].filter(Boolean).join(" · "))}</div>` : ""}${p.notes ? `<div class="muted small">${esc(p.notes)}</div>` : ""}</td><td>${p.email ? `<a href="mailto:${esc(p.email)}">${esc(p.email)}</a>` : "–"}${p.phone ? `<div class="muted small">${esc(p.phone)}</div>` : ""}</td><td>${esc(p.role || "–")}</td><td>${esc(p.market || "–")}</td>
           <td class="cl-row-act"><button type="button" class="link-btn" data-editp="${esc(p.id)}">Edit</button> <button type="button" class="link-btn danger" data-delp="${esc(p.id)}">Remove</button></td></tr>`).join("")}
       </tbody></table></div>` : `<p class="muted small">No people yet.</p>`}</section>
 

@@ -2,8 +2,8 @@
 // Decks come in from Figma Slides through the "Send to Stellar OS" Figma button (figma-plugin/), which
 // calls the deck-import function. Here the team makes links, switches them off, sees who viewed what,
 // adds videos the import couldn't fetch, and keeps an eye on the Figma connection's expiry date.
-import { confirmDialog } from "./dialog.js?v=20261202a";
-import { loadClients } from "./clients.js?v=20261202a";
+import { confirmDialog } from "./dialog.js?v=20261202b";
+import { loadClients, addPersonDialog } from "./clients.js?v=20261202b";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // What a link asks for before showing the deck.
@@ -360,6 +360,7 @@ async function renderDeck(app, sb, ctx, id) {
       <div class="dk-slides small-thumbs">${S.map((x) => `<div class="dk-sl${ms[x.n] ? "" : " skip"}">${thumb[x.n] ? `<img src="${esc(thumb[x.n])}" alt="Slide ${x.n}" loading="lazy">` : `<span class="dk-noimg"></span>`}
         <span class="dk-sl-n">${x.n}</span><span class="dk-bar"><i style="width:${((ms[x.n] || 0) / max) * 100}%"></i></span><span class="small">${ms[x.n] ? dur(ms[x.n]) : "not seen"}</span></div>`).join("")}</div>
       ${c.length ? `<p class="small" style="margin:12px 0 0"><b>Links opened:</b> ${c.map((k) => `slide ${k.n}: <a href="${esc(k.url)}" target="_blank" rel="noopener">${esc(k.url.replace(/^https?:\/\/(www\.)?/, "").split(/[?#]/)[0].slice(0, 50))}</a>`).join(" · ")}</p>` : ""}
+      ${cl && s.email && !cl.matchEmail(s.email)?.person ? `<p class="dk-addcl"><button type="button" data-addcl="${esc(s.email)}">Add to client list</button> <span class="muted small">Save ${esc(s.email)} as a person at the right company</span></p>` : ""}
       <p class="muted small" style="margin:10px 0 0">Opened ${esc(new Date(s.started_at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }))}${s.timezone ? ` · their time zone: ${esc(s.timezone)}` : ""}${s.os ? ` · ${esc(s.os)}` : ""}</p></div>`;
   };
 
@@ -367,6 +368,10 @@ async function renderDeck(app, sb, ctx, id) {
   function bind() {
     app.querySelectorAll("[data-view]").forEach((b) => (b.onclick = () => { open = open === b.dataset.view ? null : b.dataset.view; draw(); }));
     app.querySelectorAll("[data-link]").forEach((b) => (b.onclick = () => copy(deckUrl(b.dataset.link), ctx.toast)));
+    app.querySelectorAll("[data-addcl]").forEach((b) => (b.onclick = async () => {
+      const r = await addPersonDialog(sb, cl, b.dataset.addcl);
+      if (r) { ctx.toast?.(`Added to ${r.client.name}`); reload(); }
+    }));
     app.querySelectorAll("[data-on]").forEach((i) => (i.onchange = async () => {
       const { error } = await sb.from("deck_links").update({ enabled: i.checked }).eq("id", i.dataset.on);
       if (error) { ctx.toast?.(error.message); i.checked = !i.checked; return; }
