@@ -56,6 +56,7 @@ Sam asked: keep these until he asks to solve them, and **list them every time he
 16. **Declutter the whole OS** (fewer helper notes, clearer pages; page by page with Sam's OK).
 17. **Analytics on real money** (payouts and invoice requests instead of the sheet's typed numbers, plus a quarter view).
 18. **Move off the Campaign Overview sheet** (Sam, 2026-12-01): import what's in the sheet now (so the year's numbers stay visible in the OS), then stop syncing and run without the sheet, so there are no clashes. Until then, no new work on the sync (e.g. skipping refused cells is not built).
+19. **Revisit the Clients page** (Sam, 2026-12-02): the new "Not clients yet" section and the deck-domain "Sort out" list work, but the page feels cluttered; tidy it later (fits with 16).
 
 ## Standing decisions
 - **Obsidian vault (Sam, 2026-12-01):** whenever something worthwhile changes (a feature ships, a decision, a pending item added/done, a new rule), update Sam's vault too, in the same turn, without being asked: `Projects/Stellar OS.md`, the matching `Concepts/` or `Services/` note, and `Log/YYYY-MM-DD.md` (via device_bash at `$HOME/mnt/Samuele Gargiuli`). Skip it for tiny fixes and pure chat.
