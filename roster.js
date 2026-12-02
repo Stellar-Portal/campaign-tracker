@@ -1,14 +1,14 @@
-import { confirmDialog } from "./dialog.js?v=20261202e";
+import { confirmDialog } from "./dialog.js?v=20261202f";
 // Creator roster: the creators Stellar works with, each with topline numbers from their recent
 // TikTok videos (ScrapeCreators, refreshed weekly by the roster Edge Function) and, on request,
-// audience insights and contact details (Influencers.club, 1 credit per creator, kept 60 days).
+// audience insights (Influencers.club "analytics", 0.8 credit) and contact email ("profile", 0.2 credit), kept 60 days.
 //
 // Routes: #/roster · #/creator/<creator id>
-import { esc, flag, regionName, ago, compact, big } from "./report.js?v=20261202e";
-import { PLATFORMS, PLATFORM_ORDER, platformOf, detectPlatform } from "./platforms.js?v=20261202e";
-import { openCreatorImport } from "./creator-import.js?v=20261202e";
-import { COUNTRIES } from "./countries.js?v=20261202e";
-import { copyDetailsLink } from "./payouts.js?v=20261202e";
+import { esc, flag, regionName, ago, compact, big } from "./report.js?v=20261202f";
+import { PLATFORMS, PLATFORM_ORDER, platformOf, detectPlatform } from "./platforms.js?v=20261202f";
+import { openCreatorImport } from "./creator-import.js?v=20261202f";
+import { COUNTRIES } from "./countries.js?v=20261202f";
+import { copyDetailsLink } from "./payouts.js?v=20261202f";
 
 const SORTS = {
   added: ["Recently added", (c) => c.roster_added_at ?? "", -1],
@@ -481,7 +481,7 @@ async function renderCompare(box, sb, list, creators, base) {
           <span class="cmp-val">${fmt[k](v)}${sub ? ` <small>${sub(r)}</small>` : ""}</span></button>`; }).join("")}</div>
         ${a != null && xs.length > 1 ? `<p class="muted small cmp-legend"><i class="cmp-avg-key"></i> List average: ${esc(fmt[k](a))}</p>` : ""}`;
     };
-    const missing = rows.filter((r) => !r.s);
+    const missing = rows.filter((r) => !r.s || !(r.s.tiers?.full || r.s.tiers?.analytics));   // email-only lookups have no audience
     const bestAud = best.aud, bestGrowth = best.growth;
     if (!metric[cmpState.metric] || !rows.some((r) => metric[cmpState.metric](r) != null)) cmpState.metric = ["aud", "followers", "engagement", "views"].find((k) => rows.some((r) => metric[k](r) != null)) ?? "followers";
 
@@ -568,7 +568,7 @@ async function renderCompare(box, sb, list, creators, base) {
         })()}
         <p class="muted small" style="margin:10px 0 0">Growth, audience per country and real audience come from Influencers.club insights (real audience: Instagram only). Followers and median views come from the weekly roster refresh.</p>
       </section>
-      ${missing.length ? `<section class="panel cmp-missing"><h3>Not compared yet</h3><p class="muted small">These creators have no insights, so growth and audience per country are missing. Unlocking uses 1 Influencers.club credit each.</p>
+      ${missing.length ? `<section class="panel cmp-missing"><h3>Not compared yet</h3><p class="muted small">These creators have no insights, so growth and audience per country are missing. Unlocking uses 0.8 Influencers.club credit each.</p>
         <div class="cmp-miss-list">${missing.map((r) => `<div class="cmp-miss">${avatar(r.c, 28)}<span>${name(r)}</span><button type="button" data-unlock="${esc(r.c.id)}">Unlock insights</button></div>`).join("")}</div></section>` : ""}`;
     view.order = rows.map((r) => r.c.id);
     document.querySelector("#cmp-pf")?.addEventListener("change", (e) => { cmpState.platform = e.target.value; draw(); });
@@ -589,7 +589,7 @@ async function renderCompare(box, sb, list, creators, base) {
       const r = rows.find((x) => x.c.id === b.dataset.unlock);
       b.disabled = true; b.textContent = "Unlocking…";
       try {
-        await invoke(sb, "creator-insights", { handle: String(r.c.username).toLowerCase(), platform: r.c.platform });
+        await invoke(sb, "creator-insights", { handle: String(r.c.username).toLowerCase(), platform: r.c.platform, tier: "analytics" });
         cur().toast(`Insights unlocked for ${r.c.display_name || r.c.username}`);
         const fresh = await listStats(sb, creators);
         rowsAll.splice(0, rowsAll.length, ...fresh); draw();
@@ -899,11 +899,14 @@ function insightsHtml(ins, c) {
   if (!ins) return `<section class="panel ro-insights">
     <div class="ro-ins-empty">
       <div><h3 style="margin:0 0 4px">Audience insights</h3>
-        <p class="muted small" style="margin:0">Where their followers are, gender and age, growth, brand deals, notable followers, similar creators and a contact email when one is public. From Influencers.club; uses 1 credit, then kept for 60 days.</p></div>
-      <button type="button" class="primary" id="cr-unlock">Unlock insights</button>
+        <p class="muted small" style="margin:0">Where their followers are, gender and age, growth, brand deals, notable followers and similar creators (0.8 credit), or only their public contact email (0.2 credit). From Influencers.club, then kept for 60 days.</p></div>
+      <div class="ro-ins-btns"><button type="button" class="primary" data-ins="analytics">Audience · 0.8 credit</button><button type="button" data-ins="profile">Email only · 0.2 credit</button></div>
     </div></section>`;
   const r = ins.data?.result ?? {};
   const p = r[c.platform ?? "tiktok"] ?? {};
+  // Which parts were bought (old lookups were "full": everything).
+  const tiers = ins.data?._tiers ?? { full: ins.fetched_at };
+  const hasAud = !!(tiers.full || tiers.analytics), hasMail = !!(tiers.full || tiers.profile);
   const a = p?.audience?.audience_followers?.data ?? {};
   const countries = a.audience_geo?.countries ?? [];
   const genders = a.audience_genders ?? [];
@@ -1032,13 +1035,13 @@ function insightsHtml(ins, c) {
       <div class="ic-top-row">
         <div><h3 style="margin:0">Audience insights</h3>
           <span class="muted small">From Influencers.club, ${esc(ago(ins.fetched_at)).toLowerCase()}. Audience means their followers.</span></div>
-        <button type="button" id="cr-reunlock">Update (1 credit)</button>
+        <span class="ro-ins-btns">${hasAud ? `<button type="button" data-ins="analytics" data-refresh="1">Update audience · 0.8 credit</button>` : `<button type="button" class="primary" data-ins="analytics">Get audience · 0.8 credit</button>`}</span>
       </div>
       <div class="ic-tags">
         ${r.location ? `<span class="ro-chip">📍 ${esc(r.location)}</span>` : ""}
         ${r.speaking_language ? `<span class="ro-chip">Speaks ${esc(new Intl.DisplayNames(["en"], { type: "language" }).of(r.speaking_language) ?? r.speaking_language)}</span>` : ""}
         ${niche.map((n) => `<span class="ro-chip ic-niche">${esc(n)}</span>`).join("")}
-        ${email ? `<a class="ro-chip ic-mail" href="mailto:${esc(email)}">✓ ${esc(email)}${r.email_status === "valid" ? " · verified" : ""}</a>` : `<span class="ro-chip">No public email found</span>`}
+        ${email ? `<a class="ro-chip ic-mail" href="mailto:${esc(email)}">✓ ${esc(email)}${r.email_status === "valid" ? " · verified" : ""}</a>` : hasMail ? `<span class="ro-chip">No public email found</span>` : `<button type="button" class="ro-chip" data-ins="profile">Find their email · 0.2 credit</button>`}
       </div>
       <nav class="ic-nav" aria-label="Insight sections">${secs.map(([k, , , , l], i) => `<a href="#ic-${k}" data-jump="ic-${k}"><span>${String(i + 1).padStart(2, "0")}</span>${esc(l)}</a>`).join("")}</nav>
     </div>
@@ -1077,20 +1080,21 @@ function growthSvg(followers, growth, months, width = 1000) {
 }
 
 function bindInsights(app, sb, ctx, c, id) {
-  const unlock = (refresh) => async (e) => {
-    const btn = e.currentTarget, old = btn.textContent;
-    btn.disabled = true; btn.textContent = refresh ? "Updating…" : "Unlocking…";
+  // tier "analytics" = audience, growth, brand deals (0.8 credit); "profile" = contact email (0.2 credit).
+  const unlock = async (btn, tier, refresh) => {
+    const old = btn.textContent;
+    btn.disabled = true; btn.textContent = refresh ? "Updating…" : "Getting it…";
     try {
-      await invoke(sb, "creator-insights", { handle: String(c.username).toLowerCase(), platform: c.platform ?? "tiktok", ...(refresh ? { refresh: true } : {}) });
+      await invoke(sb, "creator-insights", { handle: String(c.username).toLowerCase(), platform: c.platform ?? "tiktok", tier, ...(refresh ? { refresh: true } : {}) });
       if (!ctx.isCurrent()) return;
-      ctx.toast(refresh ? "Insights updated" : "Insights unlocked");
+      ctx.toast(tier === "profile" ? "Email lookup done" : refresh ? "Audience updated" : "Audience insights added");
       renderCreator(app, sb, ctx, id);
     } catch (err) { ctx.toast(err.message); btn.disabled = false; btn.textContent = old; }
   };
-  app.querySelector("#cr-unlock")?.addEventListener("click", unlock(false));
-  app.querySelector("#cr-reunlock")?.addEventListener("click", (e) => {
-    confirmDialog({ title: "Get fresh insights from Influencers.club?", body: "This uses 1 credit.", confirm: "Refresh", danger: false }).then((ok) => { if (ok) unlock(true)(e); });
-  });
+  app.querySelectorAll("[data-ins]").forEach((b) => b.addEventListener("click", () => {
+    if (!b.dataset.refresh) return unlock(b, b.dataset.ins, false);
+    confirmDialog({ title: "Get fresh audience insights from Influencers.club?", body: "This uses 0.8 credit.", confirm: "Update", danger: false }).then((ok) => { if (ok) unlock(b, b.dataset.ins, true); });
+  }));
   const box = app.querySelector(".ic-growth");
   if (box) {
     const followers = Number(box.dataset.followers), growth = JSON.parse(box.dataset.growth);

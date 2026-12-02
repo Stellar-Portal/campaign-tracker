@@ -40,7 +40,6 @@ Rough split of the pending list: builder = 2, 7, 10, 15, 16 and UI parts of 4, 1
 
 ## Pending fixes (Sam's to-do list)
 Sam asked: keep these until he asks to solve them, and **list them every time he asks to build or fix something else**. Remove an item only once it's done (here and in `docs/pending.md`). Numbers are Sam's; 1 and 8 were removed.
-2. **Cheaper audience lookup:** buy only Influencers.club "Analytics" (0.8) or "Profile" (0.2) instead of "Full" (1).
 3. **Influencers.club top-up** only for vetting on the payout sheet and lookalike shortlists (account has no credits).
 4. **Live Marketing portal and Advocates Portal into the OS** (Live Marketing's campaigns first, then the Advocates' monthly quota).
 5. **Connect Stellar's clipping platform** (decide how its campaigns, spend and views show up).

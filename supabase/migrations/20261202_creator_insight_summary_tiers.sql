@@ -1,0 +1,3 @@
+-- Applied 2026-12-02 (Sam: buy only the Influencers.club part that's needed). creator_insight_summary gains `tiers`
+-- (data._tiers, or {full: fetched_at} for older rows) so the list comparison knows who still lacks audience data.
+-- Same view as before plus the last column; security_invoker kept.

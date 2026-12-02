@@ -1,7 +1,11 @@
 // creator-insights: audience demographics and contact details for one creator, from Influencers.club
-// ("Enrich by handle – full", 1 credit per successful lookup; nothing is charged when no data comes back).
-// Results are cached in creator_insights for 60 days so the same creator is never paid for twice.
-// Body: { handle, platform: "tiktok" | "instagram" | "youtube", refresh?: boolean }.
+// "Enrich by handle", bought only in the part that's needed (Sam, 2026-12-02; nothing is charged when no data comes back):
+//   tier "analytics" (0.8 credit): audience, growth, engagement, brand deals, lookalikes  ← the default
+//   tier "profile"   (0.2 credit): validated contact email, name, location, niche
+//   tier "full"      (1 credit):   both in one call (kept for old callers)
+// Results are cached in creator_insights for 60 days; each part is merged into the same row, and data._tiers
+// records when each part was bought (rows from before have none = full), so a part is never paid for twice.
+// Body: { handle, platform: "tiktok" | "instagram" | "youtube", tier?, refresh?: boolean }.
 // Signed-in team members only (or the internal cron secret, for checks).
 // Needs the Supabase secret INFLUENCERS_CLUB_API_KEY.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -17,6 +21,20 @@ function serviceKey(): string {
 const db = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey(), { auth: { persistSession: false } });
 const KEY = Deno.env.get("INFLUENCERS_CLUB_API_KEY") ?? "";
 const CACHE_DAYS = 60;
+const TIERS = ["analytics", "profile", "full"] as const;
+type Tier = typeof TIERS[number];
+// When each part of a cached row was bought (old rows were full lookups).
+const tiersOf = (row: any): Record<string, string> => row?.data?._tiers ?? (row?.fetched_at ? { full: row.fetched_at } : {});
+const fresh = (at?: string) => !!at && Date.now() - Date.parse(at) < CACHE_DAYS * 86_400_000;
+const covers = (t: Record<string, string>, tier: Tier) => fresh(t.full) || (tier === "full" ? fresh(t.analytics) && fresh(t.profile) : fresh(t[tier]));
+// New answer laid over the cached one: objects merge, everything else (arrays, numbers) is replaced; nulls never wipe data.
+function merge(a: any, b: any): any {
+  if (b === null || b === undefined) return a;
+  if (typeof a !== "object" || a === null || Array.isArray(a) || typeof b !== "object" || Array.isArray(b)) return b;
+  const out: any = { ...a };
+  for (const k of Object.keys(b)) out[k] = merge(a[k], b[k]);
+  return out;
+}
 const PLATFORMS = ["tiktok", "instagram", "youtube", "twitter", "twitch"];
 
 const cors = {
@@ -49,7 +67,7 @@ function summary(platform: string, d: any) {
   const p = r?.[platform] ?? {};
   const af = p?.audience?.audience_followers ?? p?.audience_followers ?? null;
   return {
-    name: r.full_name ?? r.name ?? p.full_name ?? null,
+    name: r.full_name ?? r.name ?? p.full_name ?? r.first_name ?? null,
     followers: p.follower_count ?? p.subscriber_count ?? null,
     engagement_percent: p.engagement_percent ?? null,
     avg_views: p.avg_views ?? p.play_count_avg ?? null,
@@ -77,19 +95,22 @@ Deno.serve(async (req) => {
   const handle = cleanHandle(body?.handle);
   if (!PLATFORMS.includes(platform)) return json({ error: "Platform must be tiktok, instagram, youtube, twitter or twitch" }, 400);
   if (!handle) return json({ error: "Missing handle" }, 400);
+  const tier: Tier = TIERS.includes(body?.tier) ? body.tier : "analytics";
 
-  if (!body?.refresh) {
-    const { data: cached } = await db.from("creator_insights").select("*").eq("platform", platform).eq("handle", handle).maybeSingle();
-    if (cached && !cached.error && Date.now() - Date.parse(cached.fetched_at) < CACHE_DAYS * 86_400_000) {
-      return json({ cached: true, fetched_at: cached.fetched_at, summary: summary(platform, cached.data), ...(internal && body?.raw ? { data: cached.data } : {}) });
-    }
+  const { data: cached } = await db.from("creator_insights").select("*").eq("platform", platform).eq("handle", handle).maybeSingle();
+  const had = cached && !cached.error ? cached : null;
+  if (!body?.refresh && had && covers(tiersOf(had), tier)) {
+    return json({ cached: true, fetched_at: had.fetched_at, tiers: tiersOf(had), summary: summary(platform, had.data), ...(internal && body?.raw ? { data: had.data } : {}) });
   }
   if (!KEY) return json({ error: "Influencers.club key is missing: add INFLUENCERS_CLUB_API_KEY in Supabase → Edge Functions → Secrets" }, 503);
 
-  const r = await fetch("https://api-dashboard.influencers.club/public/v1/creators/enrich/handle/full/", {
+  const req_body = tier === "full" ? { handle, platform, include_audience_data: true, email_required: "preferred" }
+    : tier === "profile" ? { handle, platform, email_required: "preferred" }
+    : { handle, platform, include_lookalikes: false };
+  const r = await fetch(`https://api-dashboard.influencers.club/public/v1/creators/enrich/handle/${tier}/`, {
     method: "POST",
     headers: { Authorization: `Bearer ${KEY}`, "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ handle, platform, include_audience_data: true, email_required: "preferred" }),
+    body: JSON.stringify(req_body),
     signal: AbortSignal.timeout(60_000),
   }).catch((e) => ({ ok: false, status: 0, text: async () => String(e?.message ?? e) } as any));
   const text = await r.text();
@@ -98,9 +119,12 @@ Deno.serve(async (req) => {
   const now = new Date().toISOString();
   if (!r.ok) {
     const msg = `Influencers.club replied ${r.status}: ${String(d?.detail ?? d?.message ?? d?.error ?? text).slice(0, 200)}`;
-    await db.from("creator_insights").upsert({ platform, handle, fetched_at: now, data: d, error: msg }, { onConflict: "platform,handle" });
+    // A failed lookup never wipes the parts already bought.
+    if (!had) await db.from("creator_insights").upsert({ platform, handle, fetched_at: now, data: d, error: msg }, { onConflict: "platform,handle" });
     return json({ error: msg }, 502);
   }
-  await db.from("creator_insights").upsert({ platform, handle, fetched_at: now, data: d, error: null }, { onConflict: "platform,handle" });
-  return json({ cached: false, fetched_at: now, summary: summary(platform, d), ...(internal && body?.raw ? { data: d } : {}) });
+  const tiers = { ...(had ? tiersOf(had) : {}), [tier]: now };
+  const data = { ...merge(had?.data ?? {}, d), _tiers: tiers };
+  await db.from("creator_insights").upsert({ platform, handle, fetched_at: now, data, error: null }, { onConflict: "platform,handle" });
+  return json({ cached: false, fetched_at: now, tiers, summary: summary(platform, data), ...(internal && body?.raw ? { data } : {}) });
 });

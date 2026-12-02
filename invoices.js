@@ -1,9 +1,9 @@
 // Invoicing: campaign managers request an invoice from the campaign page; finance works through the
 // requests here, sends the invoice from e-conomic and records it; payment is recorded when the label pays.
 // Statuses: requested → invoiced → paid (or returned to the requester / cancelled).
-import { confirmDialog } from "./dialog.js?v=20261202e";
-import { entitiesOf, loadMoney, flagsFor } from "./money.js?v=20261202e";
-import { loadPlan, isOpen } from "./invoice-plan.js?v=20261202e";
+import { confirmDialog } from "./dialog.js?v=20261202f";
+import { entitiesOf, loadMoney, flagsFor } from "./money.js?v=20261202f";
+import { loadPlan, isOpen } from "./invoice-plan.js?v=20261202f";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const money = (v, cur) => {
