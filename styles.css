@@ -2775,6 +2775,10 @@ a.inv-pill:hover { text-decoration: underline; }
 .po-dialog label.check { display: flex; gap: 8px; align-items: flex-start; font-weight: 400; }
 .po-dialog label.check input { width: auto; margin: 2px 0 0; flex: none; }
 .cl-pick:has(input:checked) { border-color: var(--accent); background: var(--accent-tint); }
-.cl-more summary { cursor: pointer; margin: 6px 0; }
-.cl-more input[type=search] { width: 100%; margin: 6px 0 8px; }
+.ap-more summary { cursor: pointer; margin: 6px 0; }
+.ap-more input[type=search] { width: 100%; margin: 6px 0 8px; }
+.po-dialog label.ap-new > span { display: grid; gap: 6px; flex: 1; }
+.cl-pros .cl-sec-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.cl-chip-pro { background: var(--accent-tint); color: var(--accent); font-weight: 600; }
 .dk-addcl { margin-top: 10px; }
+.cl-pros .cl-unmatched { margin: 12px 0 0; }

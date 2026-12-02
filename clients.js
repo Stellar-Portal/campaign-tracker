@@ -5,10 +5,10 @@
 // whose "Invoicing Entity" is its name or another spelling.
 // Routes: #/clients (companies), #/clients/co/<company id>, #/clients/<client id> (team). Team only; the client-facing
 // share function never reads these tables.
-import { confirmDialog } from "./dialog.js?v=20261202b";
-import { esc, flag, regionName } from "./report.js?v=20261202b";
-import { statusPill } from "./invoices.js?v=20261202b";
-import { statusLabel } from "./sheet-lists.js?v=20261202b";
+import { confirmDialog } from "./dialog.js?v=20261202c";
+import { esc, flag, regionName } from "./report.js?v=20261202c";
+import { statusPill } from "./invoices.js?v=20261202c";
+import { statusLabel } from "./sheet-lists.js?v=20261202c";
 
 export const MARKETS = ["West", "Central", "East"];
 const TYPES = ["Major", "Indie", "Other"];
@@ -119,6 +119,66 @@ const FREE_MAIL = new Set(["gmail.com", "googlemail.com", "hotmail.com", "hotmai
   "yahoo.co.uk", "yahoo.co.jp", "icloud.com", "me.com", "mac.com", "aol.com", "proton.me", "protonmail.com", "gmx.com", "gmx.de", "gmx.net",
   "web.de", "qq.com", "163.com", "126.com", "naver.com", "daum.net", "mail.ru", "yandex.ru", "stellarmusic.dk"]);
 
+// A first guess at a company's name from its email domain: epitaph.com → Epitaph.
+const guessName = (d) => { const w = low(d).split(".").slice(0, -1).filter((x) => !["mail", "email", "www"].includes(x)).pop() ?? ""; return w ? w.charAt(0).toUpperCase() + w.slice(1) : ""; };
+
+// ---------- "Not clients yet": a new company, by hand or from a domain that opened decks ----------
+// With a domain: it's either a new not-yet-client company or an existing client (the domain is then remembered
+// for that client). Either way the people from that domain who opened a deck are saved as its people.
+export function prospectDialog(sb, data, { domain = "", emails = [] } = {}) {
+  return new Promise((resolve) => {
+    const d = document.createElement("dialog");
+    d.className = "po-dialog cl-addp";
+    const clientsSorted = [...data.clients].sort((a, b) => a.name.localeCompare(b.name));
+    d.innerHTML = `<form method="dialog" novalidate>
+      <h2>${domain ? `Who is @${esc(domain)}?` : "New company (not a client yet)"}</h2>
+      ${domain ? `<p class="muted small" style="margin-top:0">${emails.map(esc).join(", ")} opened a deck. Nothing is saved until you click Save.</p>
+        <label class="cl-pick"><input type="radio" name="pr-k" value="new" checked><span>A new company that isn't a client yet</span></label>` : `<p class="muted small" style="margin-top:0">A label or company you've talked to or sent a deck to. It moves to Clients by itself once they fill in the vendor form.</p>`}
+      <div id="pr-new">
+        <label>Company name <input name="pr-name" value="${esc(guessName(domain))}" placeholder="e.g. Epitaph Records" autocomplete="off"></label>
+        ${domain ? "" : `<label>Email domain <input name="pr-dom" placeholder="e.g. epitaph.com (optional)" autocomplete="off"></label>`}
+        <label>Notes <textarea name="pr-notes" rows="2" placeholder="Optional: who you spoke to, what they're interested in"></textarea></label></div>
+      ${domain ? `<label class="cl-pick" style="margin-top:8px"><input type="radio" name="pr-k" value="old"><span>An existing client</span></label>
+        <div id="pr-old" hidden><select name="pr-client" aria-label="Client"><option value="">Pick the client</option>${clientsSorted.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}${c.prospect ? " (not a client yet)" : ""}</option>`).join("")}</select>
+        <p class="muted small">Everyone from @${esc(domain)} will count as this client from now on.</p></div>` : ""}
+      <p class="inv-warn-text small" id="pr-err" role="alert"></p>
+      <div class="actions"><button type="button" class="primary" id="pr-ok">Save</button><button type="button" id="pr-no">Cancel</button></div></form>`;
+    document.body.append(d);
+    const $ = (q) => d.querySelector(q), mode = () => d.querySelector("[name=pr-k]:checked")?.value ?? "new";
+    d.addEventListener("change", (e) => { if (e.target.name === "pr-k") { $("#pr-new").hidden = mode() !== "new"; $("#pr-old").hidden = mode() !== "old"; } });
+    const done = (v) => { d.close(); d.remove(); resolve(v); };
+    $("#pr-no").onclick = () => done(null);
+    d.addEventListener("cancel", (e) => { e.preventDefault(); done(null); });
+    $("#pr-ok").onclick = async () => {
+      const err = (m) => { $("#pr-err").textContent = m; $("#pr-ok").disabled = false; };
+      $("#pr-ok").disabled = true;
+      try {
+        let c;
+        const dom = low(domain || $("[name=pr-dom]")?.value || "").trim().replace(/^[a-z]+:\/\//, "").replace(/^.*@/, "").replace(/^www\./, "").replace(/[/?#:].*$/, "");
+        if (mode() === "new") {
+          const name = $("[name=pr-name]").value.trim();
+          if (!name) return err("Type the company's name.");
+          const same = data.findByName(name);
+          if (same) return err(`There's already a client called ${same.name}${domain ? ": choose \u201cAn existing client\u201d instead" : ""}.`);
+          if (dom && FREE_MAIL.has(dom)) return err(`@${dom} is a personal email domain: leave it empty.`);
+          const r = await sb.from("clients").insert({ name, prospect: true, email_domains: dom ? [dom] : [], notes: $("[name=pr-notes]").value.trim() || null }).select("*").single();
+          if (r.error) return err(r.error.message);
+          c = { ...r.data, people: [] };
+        } else {
+          c = data.byId.get($("[name=pr-client]").value);
+          if (!c) return err("Pick the client.");
+          throwIf(await sb.from("clients").update({ email_domains: [...new Set([...(c.email_domains ?? []), dom])] }).eq("id", c.id));
+        }
+        const known = new Set(data.clients.flatMap((x) => x.people.map((p) => low(p.email))));
+        const add = emails.map(low).filter((e) => e && !known.has(e));
+        if (add.length) throwIf(await sb.from("client_contacts").insert(add.map((email) => ({ client_id: c.id, email }))));
+        done(c);
+      } catch (e) { err(e.message || String(e)); }
+    };
+    d.showModal();
+  });
+}
+
 // ---------- "Add to client list": save a deck viewer as a person at the right company ----------
 // The OS suggests the company from the email (see suggestFor); nothing is saved until someone picks one and clicks Add.
 export function addPersonDialog(sb, data, email) {
@@ -144,15 +204,21 @@ export function addPersonDialog(sb, data, email) {
       ${sug.picks.length ? `<div class="cl-picks">${sug.picks.map(radio).join("")}</div>` : ""}
       ${(() => {
         const search = `<input type="search" id="ap-q" placeholder="Search company or client" aria-label="Search company or client" autocomplete="off"><div class="cl-picks" id="ap-list"></div>`;
-        return sug.picks.length ? `<details class="cl-more"><summary class="small">None of these? Pick another company</summary>${search}</details>` : `<div class="cl-more">${search}</div>`;
+        return sug.picks.length ? `<details class="ap-more"><summary class="small">None of these? Pick another company</summary>${search}</details>` : `<div class="ap-more">${search}</div>`;
       })()}
+      <label class="cl-pick ap-new"><input type="radio" name="ap-pick" value="__new"><span>A new company that isn't a client yet
+        <input name="ap-newname" placeholder="Company name, e.g. Epitaph Records" aria-label="Company name" autocomplete="off" value="${esc(guessName(sug.free || sug.group ? "" : sug.domain))}"></span></label>
       ${canDomain ? `<label class="check"><input type="checkbox" id="ap-dom"><span>Everyone from @${esc(sug.domain)} is <b id="ap-dom-n">this client</b> (future viewers match by themselves)</span></label>` : ""}
       <p class="inv-warn-text small" id="ap-err" role="alert"></p>
       <div class="actions"><button type="button" class="primary" id="ap-ok">Add</button><button type="button" id="ap-no">Cancel</button></div></form>`;
     document.body.append(d);
     const byKey = new Map([...sug.picks, ...all].map((p) => [p.key, p]));
     const $ = (q) => d.querySelector(q);
-    const sync = () => { const p = byKey.get(sel); if ($("#ap-dom-n")) $("#ap-dom-n").textContent = p ? p.client.name : "this client"; };
+    const sync = () => {
+      const p = byKey.get(sel);
+      if ($("#ap-dom-n")) $("#ap-dom-n").textContent = sel === "__new" ? ($("[name=ap-newname]").value.trim() || "this company") : p ? p.client.name : "this client";
+      if ($("#ap-dom") && sel === "__new") $("#ap-dom").checked = true;
+    };
     const drawList = () => {
       const q = low($("#ap-q").value).trim();
       const hits = all.filter((p) => !q || [p.company?.legal_name, ...(p.company?.aliases ?? []), p.client.name, ...(p.client.aliases ?? []), p.company?.city].some((x) => low(x).includes(q)))
@@ -163,19 +229,29 @@ export function addPersonDialog(sb, data, email) {
     drawList(); sync();
     d.addEventListener("change", (e) => { if (e.target.name === "ap-pick") { sel = e.target.value; d.querySelectorAll("[name=ap-pick]").forEach((r) => (r.checked = r.value === sel)); sync(); } });
     $("#ap-q").oninput = drawList;
+    $("[name=ap-newname]").addEventListener("focus", () => { sel = "__new"; d.querySelectorAll("[name=ap-pick]").forEach((r) => (r.checked = r.value === sel)); sync(); });
+    $("[name=ap-newname]").addEventListener("input", sync);
     const done = (v) => { d.close(); d.remove(); resolve(v); };
     $("#ap-no").onclick = () => done(null);
     d.addEventListener("cancel", (e) => { e.preventDefault(); done(null); });
     $("#ap-ok").onclick = async () => {
-      const p = byKey.get(sel);
-      if (!p) { $("#ap-err").textContent = "Pick the company first."; return; }
+      let p = byKey.get(sel);
+      const newName = $("[name=ap-newname]").value.trim();
+      if (sel === "__new" && !newName) { $("#ap-err").textContent = "Type the company's name."; return; }
+      if (sel === "__new" && data.findByName(newName)) { $("#ap-err").textContent = `There's already a client called ${data.findByName(newName).name}: pick it in the list instead.`; return; }
+      if (!p && sel !== "__new") { $("#ap-err").textContent = "Pick the company first."; return; }
       $("#ap-ok").disabled = true;
       try {
+        if (sel === "__new") {
+          const { data: nc, error } = await sb.from("clients").insert({ name: newName, prospect: true, email_domains: $("#ap-dom")?.checked ? [sug.domain] : [] }).select("*").single();
+          if (error) throw error;
+          p = { client: { ...nc, people: [], entities: [] }, company: null };
+        }
         const name = d.querySelector("[name=ap-name]").value.trim() || null;
         const had = p.client.people.find((x) => low(x.email) === em);
         throwIf(had ? await sb.from("client_contacts").update({ entity_id: p.company?.id ?? null, ...(name ? { name } : {}) }).eq("id", had.id)
           : await sb.from("client_contacts").insert({ client_id: p.client.id, entity_id: p.company?.id ?? null, name, email: em }));
-        if ($("#ap-dom")?.checked) throwIf(await sb.from("clients").update({ email_domains: [...new Set([...(p.client.email_domains ?? []), sug.domain])] }).eq("id", p.client.id));
+        if ($("#ap-dom")?.checked && sel !== "__new") throwIf(await sb.from("clients").update({ email_domains: [...new Set([...(p.client.email_domains ?? []), sug.domain])] }).eq("id", p.client.id));
         done({ client: p.client, company: p.company });
       } catch (err) { $("#ap-err").textContent = err.message || String(err); $("#ap-ok").disabled = false; }
     };
@@ -383,10 +459,22 @@ export async function renderClients(app, sb, ctx) {
   if (ctx.parts[1]) return renderClient(app, sb, ctx, ctx.parts[1]);
   const { isCurrent, go, toast } = ctx;
   app.innerHTML = `<p class="muted pad">Loading clients…</p>`;
-  const [cl, md] = await Promise.all([loadClients(sb).catch((e) => ({ error: e })), loadMoneyData(sb)]);
+  const [cl, md, views, decks] = await Promise.all([loadClients(sb).catch((e) => ({ error: e })), loadMoneyData(sb),
+    sb.from("deck_sessions").select("deck_id,email,started_at").not("email", "is", null).order("started_at", { ascending: false }).limit(5000),
+    sb.from("decks").select("id,title")]);
   if (!isCurrent()) return;
   if (cl.error) { app.innerHTML = `<div class="panel"><p class="warn-note">${esc(cl.error.message)}</p></div>`; return; }
   const data = cl;
+  // Deck views → per client (for "Not clients yet") and per email domain nobody is linked to yet.
+  const deckTitle = new Map((decks.data ?? []).map((x) => [x.id, x.title]));
+  const seenBy = new Map(), loose = new Map();
+  for (const v of views.data ?? []) {
+    const m = data.matchEmail(v.email), dom = domainOf(v.email);
+    const slot = m?.client ? (seenBy.get(m.client.id) ?? seenBy.set(m.client.id, { decks: new Set(), last: v.started_at, people: new Set() }).get(m.client.id))
+      : !m && dom && !FREE_MAIL.has(dom) ? (loose.get(dom) ?? loose.set(dom, { decks: new Set(), last: v.started_at, people: new Set() }).get(dom)) : null;
+    if (!slot) continue;
+    slot.decks.add(deckTitle.get(v.deck_id) ?? "A deck"); slot.people.add(low(v.email));
+  }
   for (const co of data.companies) { co.client = data.byId.get(co.client_id) ?? null; co.m = companyMoney(co, data, md); }
   // Sheet clients nobody has a company or client for yet.
   const unmatched = new Map(), dupe = inTracker(md.camps);
@@ -417,9 +505,25 @@ export async function renderClients(app, sb, ctx) {
     ${(() => {
       // Clients Stellar works with that have no company in e-conomic yet (e.g. a management team that paid
       // through a label): they live here until their invoicing details are known.
-      const bare = data.clients.filter((x) => !x.entities.length);
+      const bare = data.clients.filter((x) => !x.entities.length && !x.prospect);
       return bare.length ? `<section class="cl-grp"><h2>No invoicing company yet <span class="muted small">${bare.length} client${bare.length === 1 ? "" : "s"}</span></h2>
         <p class="cl-sibs">${bare.map((x) => `<a class="cl-chip" href="#/clients/${esc(x.id)}">${esc(x.name)}</a>`).join("")}</p></section>` : "";
+    })()}
+    ${(() => {
+      // "Not clients yet" (Sam, 2026-12-02): labels and companies we've talked to or sent decks to. They move to
+      // the clients above by themselves once they fill in the vendor form (DB trigger on client_entities).
+      const pros = data.clients.filter((x) => x.prospect).sort((a, b) => (seenBy.get(b.id)?.last ?? b.created_at ?? "").localeCompare(seenBy.get(a.id)?.last ?? a.created_at ?? ""));
+      const doms = [...loose].sort((a, b) => b[1].last.localeCompare(a[1].last));
+      const seen = (x) => (x ? `${[...x.decks].slice(0, 3).map(esc).join(", ")}${x.decks.size > 3 ? ` +${x.decks.size - 3}` : ""}` : "–");
+      return `<section class="cl-grp cl-pros"><div class="cl-sec-head"><h2>Not clients yet <span class="muted small">${pros.length} compan${pros.length === 1 ? "y" : "ies"}</span></h2><button type="button" id="cl-newpro">New company (not a client yet)</button></div>
+        <p class="muted small" style="margin:0 0 10px">Labels and companies you've talked to or sent a deck to. They move to the clients above once they fill in the vendor form.</p>
+        ${pros.length ? `<div class="table-wrap"><table class="cl-table"><thead><tr><th>Company</th><th class="num">People</th><th class="cl-m">Decks opened</th><th>Last opened</th></tr></thead><tbody>
+          ${pros.map((x) => `<tr class="row-link" data-go="#/clients/${esc(x.id)}"><td><a href="#/clients/${esc(x.id)}"><b>${esc(x.name)}</b></a>${x.email_domains.length ? `<div class="muted small">@${esc(x.email_domains.join(", @"))}</div>` : ""}</td>
+            <td class="num">${x.people.length || "–"}</td><td class="cl-m small">${seen(seenBy.get(x.id))}</td><td class="small">${seenBy.get(x.id) ? esc(day(seenBy.get(x.id).last)) : "–"}</td></tr>`).join("")}
+          </tbody></table></div>` : `<p class="muted small">None yet.</p>`}
+        ${doms.length ? `<details class="panel cl-unmatched"${pros.length ? "" : " open"}><summary><b>${doms.length} email domain${doms.length === 1 ? "" : "s"}</b> opened a deck but aren't linked to any company yet</summary>
+          <ul class="cl-um">${doms.map(([dom, x]) => `<li><span>@${esc(dom)} <span class="muted small">· ${x.people.size} ${x.people.size === 1 ? "person" : "people"} · ${seen(x)} · ${esc(day(x.last))}</span></span><button type="button" class="link-btn" data-dom="${esc(dom)}">Sort out</button></li>`).join("")}</ul></details>` : ""}
+      </section>`;
     })()}`;
 
   const marketOfCo = (co) => co.client?.market ?? marketOf(co.country);
@@ -448,6 +552,15 @@ export async function renderClients(app, sb, ctx) {
   document.getElementById("cl-market").onchange = (e) => { st.market = e.target.value; draw(); };
   document.getElementById("cl-group").onchange = (e) => { st.group = e.target.value; draw(); };
   document.getElementById("cl-sort").onchange = (e) => { st.sort = e.target.value; draw(); };
+  document.getElementById("cl-newpro").onclick = async () => {
+    const c = await prospectDialog(sb, data);
+    if (c) { toast(`${c.name} added to Not clients yet`); go(`#/clients/${c.id}`); }
+  };
+  app.querySelectorAll("[data-dom]").forEach((b) => (b.onclick = async () => {
+    const x = loose.get(b.dataset.dom);
+    const c = await prospectDialog(sb, data, { domain: b.dataset.dom, emails: [...x.people] });
+    if (c) { toast(c.prospect ? `${c.name} added to Not clients yet` : `@${b.dataset.dom} now counts as ${c.name}`); renderClients(app, sb, ctx); }
+  }));
   document.getElementById("cl-new").onclick = async () => {
     const r = await companyDialog(sb, data, null);
     if (r?.id) { toast("Company added"); go(`#/clients/co/${r.id}`); }
@@ -589,7 +702,7 @@ async function renderClient(app, sb, ctx, id) {
   app.innerHTML = `
     <div class="page-head cl-head"><div>
       <h1>${esc(c.name)}</h1>
-      <div class="cl-chips">${c.group ? `<span class="cl-chip">${esc(c.group.name)}</span>` : ""}${c.market ? `<span class="cl-chip">${esc(c.market)}</span>` : ""}${c.country ? `<span class="cl-chip">${place(c.country)}</span>` : ""}${c.label_type ? `<span class="cl-chip">${esc(c.label_type)}</span>` : ""}${c.website ? `<a class="cl-chip" href="${esc(c.website)}" target="_blank" rel="noopener">Website ↗</a>` : ""}</div>
+      <div class="cl-chips">${c.prospect ? `<span class="cl-chip cl-chip-pro">Not a client yet</span>` : ""}${c.group ? `<span class="cl-chip">${esc(c.group.name)}</span>` : ""}${c.market ? `<span class="cl-chip">${esc(c.market)}</span>` : ""}${c.country ? `<span class="cl-chip">${place(c.country)}</span>` : ""}${c.label_type ? `<span class="cl-chip">${esc(c.label_type)}</span>` : ""}${c.website ? `<a class="cl-chip" href="${esc(c.website)}" target="_blank" rel="noopener">Website ↗</a>` : ""}</div>
       ${c.aliases.length ? `<p class="muted small" style="margin:8px 0 0">Also written as ${esc(c.aliases.join(", "))}</p>` : ""}
     </div>
     <div class="cl-actions"><button type="button" id="cl-edit">Edit</button>
