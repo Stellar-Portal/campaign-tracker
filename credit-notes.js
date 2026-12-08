@@ -1,7 +1,7 @@
 // Credit notes, "Did it run?" and "On hold": the screens for the money flow (to-do 14).
 // The OS only PREPARES a credit note; a person clicks "Send to finance", and finance makes it in e-conomic.
 // Nothing here is ever sent automatically.
-import { confirmDialog } from "./dialog.js?v=20261208a";
+import { confirmDialog } from "./dialog.js?v=20261208b";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const money = (v, cur) => {

@@ -2852,3 +2852,8 @@ td > .oc-badge:first-child { margin-left: 0; }
 .qc-dialog p { margin: 8px 0 0; }
 .mn-table td:first-child:not(:only-child) { white-space: nowrap; }
 .mn-camps td:first-child, .mn-sheet td:first-child { white-space: normal; min-width: 180px; }
+
+/* Linking a campaign to the official Campaign Overview tab */
+.sheet-link { margin: 14px 0 0; padding: 12px 14px; border: 1px solid var(--line, #e5e7eb); border-radius: 12px; }
+.sheet-link ul { margin: 6px 0 10px; padding-left: 18px; }
+.sheet-link p { margin: 4px 0 0; }

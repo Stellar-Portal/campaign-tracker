@@ -2,7 +2,7 @@
 // Answers only record what the DRI says; they never change a campaign. Admin and finance also see everyone's answers
 // and close the check. A sign-in dialog asks people with open items to start (once per browser session).
 // The check itself is switched on and off in the database; with no open check every list here is simply empty.
-import { freshRead } from "./instant.js?v=20261208a";
+import { freshRead } from "./instant.js?v=20261208b";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const money = (v, cur) => {
