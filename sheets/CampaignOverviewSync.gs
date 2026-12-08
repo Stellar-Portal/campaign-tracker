@@ -8,6 +8,11 @@
  *
  * It never touches: invoicing (section 5), Comments, posts/deliverables columns, or any cell
  * that holds a formula.
+ *
+ * Version 2 (2026-12-08): the tracker names the tab in each request ("tab"); without it the script
+ * uses SHEET_NAME as before. On any tab other than SHEET_NAME it only writes to a row that is already
+ * tagged with the campaign ("tagged_only"; set by the tracker), never appends a row or matches by
+ * Artist + Song + PO, and never deletes. "export" can read any named tab (read-only).
  */
 const SECRET = "PASTE_SECRET_HERE";
 const SPREADSHEET_ID = "1e3ce1Q7uW5iH4FQqN9Oo_Dw5Y51UcBx87nOAz1wp6Tk";
@@ -17,6 +22,7 @@ const SHEET_NAME = "Copy of CAMPAIGN OVERVIEW FY26/27";
 const SHEET_GID = 349085962;
 const HEADER_ROW = 2;
 const FIRST_DATA_ROW = 4;              // row 3 is the worked example
+const VERSION = 2;
 const TAG = "stellar_campaign_id";     // hidden tag on a row: which tracker campaign it belongs to.
                                        // It moves with the row when rows are inserted, sorted or renamed.
 
@@ -50,14 +56,20 @@ function doPost(e) {
   let body;
   try { body = JSON.parse(e.postData.contents); } catch (err) { return out({ ok: false, error: "Bad JSON" }); }
   if (!body || body.secret !== SECRET) return out({ ok: false, error: "Not allowed" });
-  if (body.action === "ping") return out({ ok: true, sheet: getSheet_().getName() });
-  if (body.action === "max_po") return out({ ok: true, max: maxPo_() });
-  if (body.action === "export") return out(export_());
+  try {
+    if (body.action === "ping") return out({ ok: true, sheet: getSheet_(body.tab).getName(), version: VERSION, tabs: true });
+    if (body.action === "max_po") return out({ ok: true, max: maxPo_(body.tab), sheet: getSheet_(body.tab).getName() });
+    if (body.action === "export") return out(export_(body));
+  } catch (err) {
+    return out({ ok: false, error: String(err && err.message || err) });
+  }
 
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
     if (body.action === "delete_row") return out(deleteRow_(body));
+    if (body.action === "link_row") return out(linkRow_(body));
+    if (body.action !== "upsert" && body.action !== undefined) throw new Error("Unknown action");
     return out(upsert_(body));
   } catch (err) {
     return out({ ok: false, error: String(err && err.message || err) });
@@ -66,8 +78,14 @@ function doPost(e) {
   }
 }
 
+// True when the request is for a tab other than the default (copy) tab: only tagged rows may be written.
+function strictTab_(body) {
+  return !!(body && body.tab) && tidy_(body.tab) !== tidy_(SHEET_NAME);
+}
+
 function upsert_(body) {
-  const sh = getSheet_();
+  const sh = getSheet_(body.tab);
+  const strict = strictTab_(body) || body.tagged_only === true;
   const lastCol = sh.getLastColumn();
   const headers = sh.getRange(HEADER_ROW, 1, 1, lastCol).getValues()[0].map(norm_);
   const col = (name) => headers.indexOf(norm_(name)) + 1;   // 1-based, 0 = missing
@@ -85,6 +103,7 @@ function upsert_(body) {
   let idx = -1;
   const tagged = taggedRow_(sh, body.campaign_id);
   if (tagged >= FIRST_DATA_ROW) idx = tagged - FIRST_DATA_ROW;
+  if (strict && idx < 0) throw new Error('This campaign is not linked to a row in tab "' + sh.getName() + '"; nothing was written.');
   if (idx < 0 && body.prev_key) idx = indexOf_(n, keyAt, body.prev_key);
   if (idx < 0) idx = indexOf_(n, keyAt, body.key);
   if (idx < 0) {
@@ -110,17 +129,7 @@ function upsert_(body) {
     const c = col(name);
     if (!c) { missing.push(name); return; }
     if (formulas[c - 1]) { skipped.push(name); return; }
-    const f = body.fields[name];
-    const cell = sh.getRange(row, c);
-    if (f && typeof f === "object" && f.date) {
-      const [y, m, d] = f.date.split("-").map(Number);
-      cell.setValue(new Date(y, m - 1, d)).setNumberFormat("dd/mm");
-    } else if (f && typeof f === "object" && "number" in f) {
-      if (f.number === null) cell.setValue("");
-      else cell.setValue(f.number).setNumberFormat(f.format || "#,##0.00");
-    } else {
-      cell.setValue(f === null || f === undefined ? "" : f);
-    }
+    writeCell_(sh.getRange(row, c), body.fields[name]);
   });
   tagRow_(sh, row, body.campaign_id);
   SpreadsheetApp.flush();
@@ -132,6 +141,7 @@ function upsert_(body) {
 // Delete one campaign row, only if its Artist + Song + PO still match (so a shifted sheet can never
 // lose the wrong row). body.keys: accepted keys; body.row: where the platform last saw it.
 function deleteRow_(body) {
+  if (strictTab_(body)) throw new Error('Rows in tab "' + body.tab + '" are never deleted from the tracker; delete it in the sheet if needed.');
   const keys = (body.keys || []).filter((k) => k && k.replace(/\|/g, "").trim());
   const sh = getSheet_();
   const tagged = taggedRow_(sh, body.campaign_id);
@@ -160,28 +170,81 @@ function deleteRow_(body) {
 }
 
 // Every filled-in row of the tab, as the sheet shows it, for the platform's Campaign Overview page.
-function export_() {
-  const sh = getSheet_();
+// body.tab: which tab (default SHEET_NAME). body.header_row / body.first_row: for tabs with another
+// layout (read-only exports such as "CAMPAIGN OVERVIEW 2026"); with those the layout check is skipped
+// and every row with any value is returned.
+function export_(body) {
+  body = body || {};
+  const custom = !!(body.header_row || body.first_row);
+  const sh = custom ? findSheet_(body.tab) : getSheet_(body.tab);
+  const headerRow = Number(body.header_row) || HEADER_ROW, firstRow = Number(body.first_row) || FIRST_DATA_ROW;
   const lastCol = sh.getLastColumn(), lastRow = sh.getLastRow();
-  const sections = sh.getRange(1, 1, 1, lastCol).getDisplayValues()[0];
-  const headers = sh.getRange(HEADER_ROW, 1, 1, lastCol).getDisplayValues()[0];
-  const n = Math.max(lastRow - FIRST_DATA_ROW + 1, 0);
-  const values = n ? sh.getRange(FIRST_DATA_ROW, 1, n, lastCol).getDisplayValues() : [];
+  const sections = headerRow > 1 ? sh.getRange(1, 1, 1, lastCol).getDisplayValues()[0] : [];
+  const headers = sh.getRange(headerRow, 1, 1, lastCol).getDisplayValues()[0];
+  const n = Math.max(lastRow - firstRow + 1, 0);
+  const values = n ? sh.getRange(firstRow, 1, n, lastCol).getDisplayValues() : [];
   const col = (name) => headers.map(norm_).indexOf(norm_(name));
   const cA = col("Artist Name"), cS = col("Song Name (s) or Project Name"), cP = col("Stellar PO no.");
   const tags = tagMap_(sh);
   const rows = [];
   values.forEach((r, i) => {
-    if (blank_(r[cA]) && blank_(r[cS]) && blank_(r[cP])) return;
-    const row = FIRST_DATA_ROW + i;
+    if (custom) { if (!r.some((v) => !blank_(v))) return; }
+    else if (blank_(r[cA]) && blank_(r[cS]) && blank_(r[cP])) return;
+    const row = firstRow + i;
     rows.push(tags[row] ? { row: row, values: r, cid: tags[row] } : { row: row, values: r });
   });
-  return { ok: true, sheet: sh.getName(), sections: sections, headers: headers, rows: rows };
+  return { ok: true, sheet: sh.getName(), sections: sections, headers: headers, rows: rows, header_row: headerRow, first_row: firstRow, version: VERSION };
+}
+
+// Link one campaign to one existing row of a tab (the tracker's "link" step, run once per campaign):
+// the row must still hold the expected Artist + Song + PO, must not carry another campaign's tag, and
+// the campaign must not be tagged on another row. Writes only body.fields (never formula cells), then
+// tags the row. Running it twice is harmless (body.expect_key may list the key before and after).
+function linkRow_(body) {
+  const sh = getSheet_(body.tab);
+  const row = Number(body.row);
+  if (!body.campaign_id || !(row >= FIRST_DATA_ROW)) throw new Error("Missing campaign or row");
+  const lastCol = sh.getLastColumn();
+  const headers = sh.getRange(HEADER_ROW, 1, 1, lastCol).getValues()[0].map(norm_);
+  const col = (name) => headers.indexOf(norm_(name)) + 1;
+  const cArtist = col("Artist Name"), cSong = col("Song Name (s) or Project Name"), cPo = col("Stellar PO no.");
+  const shown = sh.getRange(row, 1, 1, lastCol).getDisplayValues()[0];
+  const key = key_(shown[cArtist - 1], shown[cSong - 1], shown[cPo - 1]);
+  if ([].concat(body.expect_key || []).indexOf(key) < 0) throw new Error("Row " + row + " no longer holds that campaign (it shows " + key + "); run the check again.");
+  const tags = tagMap_(sh);
+  if (tags[row] && tags[row] !== String(body.campaign_id)) throw new Error("Row " + row + " is already linked to another campaign.");
+  const other = taggedRow_(sh, body.campaign_id);
+  if (other && other !== row) throw new Error("This campaign is already linked to row " + other + ".");
+  const formulas = sh.getRange(row, 1, 1, lastCol).getFormulas()[0];
+  const skipped = [], missing = [];
+  Object.keys(body.fields || {}).forEach((name) => {
+    const c = col(name);
+    if (!c) { missing.push(name); return; }
+    if (formulas[c - 1]) { skipped.push(name); return; }
+    writeCell_(sh.getRange(row, c), body.fields[name]);
+  });
+  tagRow_(sh, row, body.campaign_id);
+  SpreadsheetApp.flush();
+  const after = sh.getRange(row, 1, 1, lastCol).getDisplayValues()[0];
+  const hdr = sh.getRange(HEADER_ROW, 1, 1, lastCol).getDisplayValues()[0];
+  return { ok: true, row: row, skipped: skipped, missing: missing, headers: hdr, values: after, sheet: sh.getName() };
+}
+
+function writeCell_(cell, f) {
+  if (f && typeof f === "object" && f.date) {
+    const [y, m, d] = f.date.split("-").map(Number);
+    cell.setValue(new Date(y, m - 1, d)).setNumberFormat("dd/mm");
+  } else if (f && typeof f === "object" && "number" in f) {
+    if (f.number === null) cell.setValue("");
+    else cell.setValue(f.number).setNumberFormat(f.format || "#,##0.00");
+  } else {
+    cell.setValue(f === null || f === undefined ? "" : f);
+  }
 }
 
 // Highest "#ST1234"-style PO number in the tab, as a number (0 if none).
-function maxPo_() {
-  const sh = getSheet_();
+function maxPo_(tab) {
+  const sh = getSheet_(tab);
   const headers = sh.getRange(HEADER_ROW, 1, 1, sh.getLastColumn()).getValues()[0].map(norm_);
   const c = headers.indexOf(norm_("Stellar PO no.")) + 1;
   if (!c || sh.getLastRow() < FIRST_DATA_ROW) return 0;
@@ -190,20 +253,27 @@ function maxPo_() {
     .filter(Boolean).map(Number).reduce((a, b) => Math.max(a, b), 0);
 }
 
-function getSheet_() {
+// The campaign tab to write to: by name (body.tab, default SHEET_NAME). Only the default tab may be
+// found by its hidden id when renamed; a named tab that is missing is an error, never another tab.
+function findSheet_(tab) {
+  const name = tab || SHEET_NAME;
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   const tabs = ss.getSheets();
-  const tidy = (x) => String(x || "").trim().toLowerCase().replace(/\s+/g, " ");
-  const sh = ss.getSheetByName(SHEET_NAME)
-    || tabs.find((t) => tidy(t.getName()) === tidy(SHEET_NAME))       // same name, different spacing/case
-    || tabs.find((t) => t.getSheetId() === SHEET_GID);                  // renamed, but still the same tab
-  if (!sh) throw new Error('Tab "' + SHEET_NAME + '" not found. Name the campaign tab exactly that (or update SHEET_NAME in the script).');
+  const sh = ss.getSheetByName(name)
+    || tabs.find((t) => tidy_(t.getName()) === tidy_(name))                          // same name, different spacing/case
+    || (tidy_(name) === tidy_(SHEET_NAME) ? tabs.find((t) => t.getSheetId() === SHEET_GID) : null);   // renamed default tab
+  if (!sh) throw new Error('Tab "' + name + '" not found. Check the tab name (or update SHEET_NAME in the script).');
+  return sh;
+}
+function getSheet_(tab) {
+  const sh = findSheet_(tab);
   // Never write into a tab with a different layout.
-  const headers = sh.getRange(HEADER_ROW, 1, 1, sh.getLastColumn()).getValues()[0].map(tidy);
+  const headers = sh.getRange(HEADER_ROW, 1, 1, sh.getLastColumn()).getValues()[0].map(tidy_);
   if (headers.indexOf("artist name") < 0 || headers.indexOf("stellar po no.") < 0)
     throw new Error('Tab "' + sh.getName() + '" has no "Artist Name" / "Stellar PO no." headers in row ' + HEADER_ROW + '. Is it the campaign overview layout?');
   return sh;
 }
+function tidy_(x) { return String(x || "").trim().toLowerCase().replace(/\s+/g, " "); }
 function indexOf_(n, keyAt, key) { for (let i = 0; i < n; i++) if (keyAt(i) === key) return i; return -1; }
 function key_(a, s, p) { return [a, s, p].map((x) => String(x || "").trim().toLowerCase().replace(/\s+/g, " ")).join("|"); }
 function norm_(h) { return String(h || "").trim().toLowerCase().replace(/\s+/g, " "); }

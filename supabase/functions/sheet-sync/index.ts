@@ -10,6 +10,12 @@
 //
 // The sheet side is an Apps Script web app (sheets/CampaignOverviewSync.gs) that finds the row
 // by Artist + Song + PO and writes only the columns the tracker owns.
+//
+// Which tab: private.settings.sheet_sync_tab (default "Copy of CAMPAIGN OVERVIEW FY26/27", where every
+// campaign may write as before). On any other tab only campaigns linked to it (campaign_sheet_links,
+// may_write) are written or take edits, only through their tagged row, and rows are never deleted.
+// "export_tab" copies any tab read-only into sheet_tab_exports; "link_preview" compares a campaign with
+// its row in a tab (sheet_link_review); "link_campaign" (admin) links it after Sam picked each field.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 
@@ -26,6 +32,29 @@ const STATUS: Record<string, string> = { draft: "Upcoming", active: "Active", on
 const MARKETS = ["US", "Brazil", "Mexico", "All LATAM", "Canada", "UK", "Germany", "France", "Africa", "Other",
   "Japan", "Korea", "China", "India", "SEA", "Global"];
 const REGION_ORDER = ["West", "Central", "East"];
+const OFFICIAL_TAB = "CAMPAIGN OVERVIEW FY26/27";
+const COPY_TAB = "Copy of CAMPAIGN OVERVIEW FY26/27";
+// "5,000.00", "3.432,06", "1,250", "$9,000.00" → number
+function moneyEU(v: string): number | null {
+  let s = String(v ?? "").replace(/[^\d.,\-]/g, "");
+  if (!s || !/\d/.test(s)) return null;
+  const lc = s.lastIndexOf(","), ld = s.lastIndexOf(".");
+  if (lc >= 0 && ld >= 0) s = lc > ld ? s.replace(/\./g, "").replace(",", ".") : s.replace(/,/g, "");
+  else if (lc >= 0) s = /,\d{3}(?!\d)/.test(s) && !/,\d{1,2}$/.test(s) ? s.replace(/,/g, "") : s.replace(",", ".");
+  else if (ld >= 0 && /^\-?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, "");
+  const n = Number(s);
+  return isNaN(n) ? null : n;
+}
+
+type Links = { tab: string; copy_tab: string; open: boolean; allowed: string[]; blocked: string[] };
+async function sheetLinks(): Promise<Links> {
+  const { data, error } = await db.rpc("sheet_sync_links");
+  if (error || !data?.tab) throw new Error(`Couldn't read the sheet tab setting: ${error?.message ?? "empty"}`);
+  return data as Links;
+}
+// May this campaign write to / take edits from the current tab?
+const mayWrite = (L: Links, cid: string) => (L.open ? !L.blocked.includes(cid) : L.allowed.includes(cid));
+const tabNorm = (t: unknown) => norm(t);
 
 const norm = (s: unknown) => String(s ?? "").trim().toLowerCase().replace(/\s+/g, " ");
 const sheetKey = (c: any) => [c.artist, c.song, c.po_number].map(norm).join("|");
@@ -113,7 +142,13 @@ function readSheetFields(headers: string[], values: string[], sheetName: string)
   const idx: Record<string, number> = {};
   headers.forEach((h, i) => { const k = norm(h); if (!(k in idx)) idx[k] = i; });
   const g = (h: string) => { const i = idx[norm(h)]; const v = i == null ? "" : String(values[i] ?? "").trim(); return v === "Select" ? "" : v; };
-  const n = (x: string) => { const t = x.replace(/[^\d.\-]/g, ""); return t && !isNaN(Number(t)) ? Number(t) : null; };
+  // The copy tab keeps its old reading (changing it would make stored baselines look edited); any other
+  // tab also reads European figures such as "3.432,06".
+  const euro = !!sheetName && tabNorm(sheetName) !== tabNorm(COPY_TAB);
+  const n = (x: string) => {
+    if (euro) return moneyEU(x);
+    const t = x.replace(/[^\d.\-]/g, ""); return t && !isNaN(Number(t)) ? Number(t) : null;
+  };
   const pick = (v: string, allowed: string[]) => (allowed.includes(v) ? v : null);
   const alloc: Record<string, number> = {};
   for (const m of MARKETS) { const v = n(g(m)); if (v) alloc[m] = v; }
@@ -133,7 +168,11 @@ function readSheetFields(headers: string[], values: string[], sheetName: string)
     alloc,
   } as Record<string, any>;
 }
-const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+// Compare with object keys sorted: jsonb stores keys in its own order, so a budget split read back from
+// the database must not look "changed" just because its markets come in another order (Sam, 2026-12-08).
+const stable = (v: unknown): unknown => Array.isArray(v) ? v.map(stable)
+  : v && typeof v === "object" ? Object.fromEntries(Object.keys(v as Record<string, unknown>).sort().map((k) => [k, stable((v as Record<string, unknown>)[k])])) : v;
+const same = (a: unknown, b: unknown) => JSON.stringify(stable(a ?? null)) === JSON.stringify(stable(b ?? null));
 function endFromDuration(start: string | null, v: string | null): string | null | undefined {
   if (!start || !v) return undefined;
   if (/indefinite|ongoing/i.test(v)) return null;
@@ -227,7 +266,7 @@ async function applyFromSheet(cid: string, prev: Record<string, any>, now: Recor
 }
 
 // Called after every read of the sheet: bring edits made in the sheet into linked tracker campaigns.
-async function pullEdits(x: any) {
+async function pullEdits(x: any, L: Links) {
   const [{ data: syncs }, { data: camps }] = await Promise.all([
     db.from("campaign_sheet_sync").select("campaign_id,due_at,sheet_row,sheet_key,sheet_fields"),
     db.from("campaigns").select("id,artist,song,po_number"),
@@ -238,9 +277,10 @@ async function pullEdits(x: any) {
   const results: string[] = [];
   for (const r of x.rows ?? []) {
     const fields = readSheetFields(x.headers, r.values, x.sheet ?? "");
-    const cid = r.cid ?? byKey.get([fields.artist, fields.song, fields.po_number].map(norm).join("|"));
+    // Outside the copy tab only tagged rows count (never a match by Artist + Song + PO).
+    const cid = r.cid ?? (L.open ? byKey.get([fields.artist, fields.song, fields.po_number].map(norm).join("|")) : undefined);
     const sy = cid ? syncBy.get(cid) : null;
-    if (!cid || !sy) continue;
+    if (!cid || !sy || !mayWrite(L, cid)) continue;
     if (!sy.sheet_fields) { await db.from("campaign_sheet_sync").update({ sheet_fields: fields, sheet_row: r.row }).eq("campaign_id", cid); continue; }
     if (same(fields, sy.sheet_fields)) continue;
     if (sy.due_at) {
@@ -268,6 +308,16 @@ async function callSheet(cfg: Record<string, string>, payload: Record<string, un
     if (/Not allowed|Nothing identifies|More than one row/.test(msg)) throw e;   // real answers from the script
     await new Promise((r) => setTimeout(r, 2000));
     return await callSheetOnce(cfg, payload);
+  }
+}
+// Outside the copy tab, make sure the script is version 2 (it knows "tab" and "tagged_only"); an older
+// script would ignore the tab and write to the copy tab instead.
+async function ensureScript(cfg: Record<string, string>, tab: string, otherLayout = false) {
+  // A tab with another layout (e.g. "CAMPAIGN OVERVIEW 2026") can't be pinged by name; the version is enough
+  // there, and the export's answer is checked against the tab name afterwards.
+  const j = await callSheet(cfg, otherLayout ? { action: "ping" } : { action: "ping", tab });
+  if (!(Number(j.version) >= 2) || (!otherLayout && tabNorm(j.sheet) !== tabNorm(tab))) {
+    throw new Error(`The sheet script is out of date (it answered for tab "${j.sheet}"). Redeploy version 2 before using tab "${tab}".`);
   }
 }
 async function callSheetOnce(cfg: Record<string, string>, payload: Record<string, unknown>) {
@@ -308,16 +358,23 @@ async function teamMember(req: Request): Promise<boolean> {
 }
 
 // The next free PO: one above the highest in the sheet and in the tracker.
-async function nextPo(cfg: Record<string, string>) {
+async function nextPo(cfg: Record<string, string>, L: Links) {
   const { data } = await db.from("campaigns").select("po_number").not("po_number", "is", null);
   const inTracker = (data ?? []).map((r) => Number((String(r.po_number).match(/ST\s*(\d+)/i) ?? [])[1] ?? 0)).reduce((a, b) => Math.max(a, b), 0);
   let inSheet = 0, sheetError: string | null = null;
-  try { inSheet = Number((await callSheet(cfg, { action: "max_po" })).max) || 0; } catch (e) { sheetError = String((e as Error).message); }
+  try {
+    if (!L.open) await ensureScript(cfg, L.tab);
+    inSheet = Number((await callSheet(cfg, { action: "max_po", tab: L.tab })).max) || 0;
+  } catch (e) { sheetError = String((e as Error).message); }
   const max = Math.max(inTracker, inSheet);
   return { po: max ? `#ST${max + 1}` : null, from_sheet: inSheet, from_tracker: inTracker, sheet_error: sheetError };
 }
 
-async function syncOne(row: any, cfg: Record<string, string>) {
+async function syncOne(row: any, cfg: Record<string, string>, L: Links) {
+  if (!mayWrite(L, row.campaign_id)) {
+    await db.from("campaign_sheet_sync").update({ sheet_note: `Not linked to the sheet tab "${L.tab}": this change stays in the OS.`, sheet_note_at: new Date().toISOString() }).eq("campaign_id", row.campaign_id);
+    return;
+  }
   const { data: c, error } = await db.from("campaign_sheet_rows").select("*").eq("id", row.campaign_id).maybeSingle();
   if (error) throw new Error(error.message);
   if (!c) return;
@@ -334,13 +391,214 @@ async function syncOne(row: any, cfg: Record<string, string>) {
     if (!("Campaign Cost" in fields)) return;
     fields = { "Campaign Cost": fields["Campaign Cost"], "Margin": fields["Margin"] };
   }
-  const j = await callSheet(cfg, { action: "upsert", campaign_id: row.campaign_id, key, prev_key: row.sheet_key, fields });
+  const j = await callSheet(cfg, { action: "upsert", tab: L.tab, tagged_only: !L.open, campaign_id: row.campaign_id, key, prev_key: row.sheet_key, fields });
+  if (!L.open && tabNorm(j.sheet) !== tabNorm(L.tab)) throw new Error(`The sheet answered for tab "${j.sheet}" instead of "${L.tab}".`);
   const note = j.missing?.length ? `Columns not found in the sheet: ${j.missing.join(", ")}` : null;
   await db.from("campaign_sheet_sync").update({
     sheet_row: j.row, sheet_key: key, synced_at: new Date().toISOString(), attempts: 0, last_error: note,
     // A cost-only push must not refresh the baseline: the row may hold a sheet edit the next pull still has to copy in.
     ...(j.values && j.headers && !costOnly ? { sheet_fields: readSheetFields(j.headers, j.values, j.sheet ?? "") } : {}),
   }).eq("campaign_id", row.campaign_id);
+}
+
+
+// ---------- official tab: export, compare, link ----------
+async function cronOrTeam(req: Request, cfg: Record<string, string>): Promise<string | null> {
+  if (cfg?.sheet_sync_secret && req.headers.get("x-cron-secret") === cfg.sheet_sync_secret) return "Stellar OS (scheduled)";
+  const jwt = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+  if (!jwt.startsWith("ey")) return null;
+  const { data } = await db.auth.getUser(jwt);
+  const email = data.user?.email?.toLowerCase();
+  if (!email) return null;
+  const { data: m } = await db.from("team_members").select("email").eq("email", email).maybeSingle();
+  return m ? email : null;
+}
+async function adminEmail(req: Request): Promise<string | null> {
+  const jwt = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+  if (!jwt.startsWith("ey")) return null;
+  const { data } = await db.auth.getUser(jwt);
+  const email = data.user?.email?.toLowerCase();
+  if (!email) return null;
+  const { data: m } = await db.from("team_members").select("role").eq("email", email).maybeSingle();
+  return m?.role === "admin" ? email : null;
+}
+
+// Read a whole tab (read-only) and keep a copy in sheet_tab_exports.
+async function exportTab(cfg: Record<string, string>, tab: string, opts: { header_row?: number; first_row?: number; purpose?: string; by?: string | null }) {
+  const custom = !!(opts.header_row || opts.first_row);
+  await ensureScript(cfg, tab, custom);
+  const x = await callSheet(cfg, { action: "export", tab, ...(custom ? { header_row: opts.header_row ?? 2, first_row: opts.first_row ?? 3 } : {}) });
+  if (tabNorm(x.sheet) !== tabNorm(tab)) throw new Error(`The sheet answered for tab "${x.sheet}" instead of "${tab}".`);
+  const { data, error } = await db.from("sheet_tab_exports").insert({
+    tab: x.sheet, source: "live_sheet", purpose: opts.purpose ?? "trial", taken_by: opts.by ?? null,
+    header_row: x.header_row ?? 2, sections: x.sections ?? null, headers: x.headers, rows: x.rows,
+  }).select("id").single();
+  if (error) throw new Error(error.message);
+  return { id: data.id as string, x };
+}
+
+// The campaign in the same terms as readSheetFields(), so both sides compare field by field.
+function trackerFields(c: any): Record<string, any> {
+  const alloc: Record<string, number> = {};
+  for (const a of c.allocations ?? []) if (a.amount != null) alloc[a.market] = (alloc[a.market] ?? 0) + Number(a.amount);
+  return {
+    status: c.status ?? null, artist: c.artist ?? null, song: c.song ?? null, po_number: c.po_number ?? null,
+    release_type: c.release_type ?? null, client: c.client ?? null, invoicing_entity: c.invoicing_entity ?? null,
+    client_country: c.client_country ?? null, client_market: c.client_market ?? null,
+    client_contact_name: c.client_contact_name ?? null, client_contact_email: c.client_contact_email ?? null,
+    label_type: c.label_type ?? null, under_nda: c.under_nda ?? null, comms_owner: c.comms_owner ?? null,
+    campaign_type: c.campaign_type ?? null, start_date: c.start_date ?? null,
+    duration: duration(c.start_date, c.end_date)?.toLowerCase() ?? null,
+    budget: c.budget == null ? null : Number(c.budget), currency: c.currency ?? null, alloc,
+  };
+}
+// Tracker field → sheet column (the labels Sam sees).
+const FIELD_COLUMN: Record<string, string> = {
+  status: "Status", artist: "Artist Name", song: "Song Name (s) or Project Name", release_type: "Type (NR or Cat)",
+  client: "Client", invoicing_entity: "Invoicing Entity", client_country: "Client Location (Country)",
+  client_market: "Client Market", client_contact_name: "Client Contact Name", client_contact_email: "Client Contact eMail",
+  label_type: "Major / Indie / Other", under_nda: "Under NDA?", comms_owner: "Stellar DRI", campaign_type: "Campaign Type",
+  start_date: "Start Date", duration: "Duration", budget: "Price", currency: "Currency", po_number: "Stellar PO no.",
+};
+// Columns the OS never writes or reads; shown for information when the sheet has something in them.
+const INFO_COLUMNS = ["Capcut ETA", "DELIVERABLES", "Invoice Status", "Invoice #", "Comments", "Paid", "Date Paid"];
+const loose = (s: unknown) => String(s ?? "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+  .replace(/\([^)]*\)/g, " ").replace(/[^a-z0-9#]+/g, " ").trim();
+const show = (v: unknown) => v === null || v === undefined || v === "" ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
+
+// Compare one campaign with its row in an export; store one review row per field.
+async function linkPreview(cid: string, tab: string, exportId: string) {
+  const [{ data: ex, error: e1 }, { data: c, error: e2 }] = await Promise.all([
+    db.from("sheet_tab_exports").select("id,tab,source,headers,rows").eq("id", exportId).maybeSingle(),
+    db.from("campaign_sheet_rows").select("*").eq("id", cid).maybeSingle(),
+  ]);
+  if (e1 || !ex) throw new Error(e1?.message ?? "Export not found");
+  if (e2 || !c) throw new Error(e2?.message ?? "Campaign not found");
+  if (tabNorm(ex.tab) !== tabNorm(tab)) throw new Error(`That copy is of tab "${ex.tab}", not "${tab}".`);
+  const headers: string[] = ex.headers;
+  const rows: any[] = ex.rows ?? [];
+  const hIdx: Record<string, number> = {};
+  headers.forEach((h, i) => { const k = norm(h); if (!(k in hIdx)) hIdx[k] = i; });
+  const cell = (r: any, h: string) => { const i = hIdx[norm(h)]; return i == null ? "" : String(r.values[i] ?? "").trim(); };
+  // 1) a row tagged with this campaign; 2) exact Artist + Song + PO; 3) same PO + artist, song starts the same
+  //    (accents, case and anything in brackets ignored). Never the PO alone.
+  let hits = rows.filter((r) => r.cid === cid);
+  let how = "tag";
+  if (!hits.length) { hits = rows.filter((r) => [cell(r, "Artist Name"), cell(r, "Song Name (s) or Project Name"), cell(r, "Stellar PO no.")].map(norm).join("|") === sheetKey(c)); how = "exact"; }
+  if (!hits.length) {
+    const la = loose(c.artist), ls = loose(c.song), lp = norm(c.po_number);
+    hits = rows.filter((r) => {
+      if (norm(cell(r, "Stellar PO no.")) !== lp || loose(cell(r, "Artist Name")) !== la) return false;
+      const s2 = loose(cell(r, "Song Name (s) or Project Name"));
+      return !!s2 && !!ls && (s2.startsWith(ls) || ls.startsWith(s2));
+    });
+    how = "loose";
+  }
+  const state = hits.length === 1 ? "one" : hits.length ? "several" : "none";
+  const now = new Date().toISOString();
+  const base = { campaign_id: cid, tab: ex.tab, export_id: ex.id, source: ex.source, checked_at: now, match_state: state, sheet_rows: hits.map((h) => h.row) };
+  const out: any[] = [];
+  const { data: old } = await db.from("sheet_link_review").select("field,os_value,sheet_value,pick,picked_by,picked_at").eq("campaign_id", cid).eq("tab", ex.tab);
+  const prev = new Map((old ?? []).map((o) => [o.field, o]));
+  const push = (field: string, label: string, os: string, sh: string, differs: boolean | null, osWrites: boolean) => {
+    const p = prev.get(field);
+    const keep = !!(p && p.pick && p.os_value === os && p.sheet_value === sh && differs);   // a pick survives only while both sides stay the same
+    out.push({ ...base, position: out.length, field, label, os_value: os, sheet_value: sh, differs, os_writes: osWrites,
+      pick: keep ? p.pick : null, picked_by: keep ? p.picked_by : null, picked_at: keep ? p.picked_at : null });
+  };
+  push("_row", "Row in the sheet", `${c.artist} | ${c.song ?? ""} | ${c.po_number ?? ""}`,
+    hits.map((h) => `row ${h.row}: ${cell(h, "Artist Name")} | ${cell(h, "Song Name (s) or Project Name")} | ${cell(h, "Stellar PO no.")}`).join("; ") || "no match",
+    state === "one" ? how !== "tag" && how !== "exact" : null, false);
+  if (state === "one") {
+    const r = hits[0];
+    const sheetT = readSheetFields(headers, r.values, ex.tab);
+    const osT = trackerFields(c);
+    const all = buildFields(c);   // the OS side as the sheet would show it
+    const asShown = (v: any) => {
+      if (v && typeof v === "object" && v.date) { const [y, m, d] = String(v.date).split("-"); return `${d}/${m}/${y}`; }
+      if (v && typeof v === "object" && "number" in v) return v.number == null ? "" : Number(v.number).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      return v === "Select" ? "" : show(v);
+    };
+    for (const k of Object.keys(FIELD_COLUMN)) {
+      const raw = cell(r, FIELD_COLUMN[k]);
+      push(k, FIELD_COLUMN[k], asShown(all[FIELD_COLUMN[k]]), raw === "Select" ? "" : raw, !same(osT[k], sheetT[k]), true);
+    }
+    {
+      // Campaign Market: the OS writes it from its budget split, so only the OS side can be picked.
+      const raw = cell(r, "Campaign Market"), sv = raw === "Select" ? "" : raw, ov = asShown(all["Campaign Market"]);
+      push("campaign_market", "Campaign Market (comes from the OS budget split)", ov, sv, norm(ov) !== norm(sv), true);
+    }
+    for (const m of MARKETS) {
+      const a = osT.alloc[m] ?? null, b = sheetT.alloc[m] ?? null;
+      if (a == null && b == null) continue;
+      push(`alloc:${m}`, `Budget split: ${m}`, show(a), cell(r, m), !same(a, b), true);
+    }
+    if (Number(c.cost_lines) > 0) {
+      const sc = cell(r, "Campaign Cost"), sn = Number(sc.replace(/[^\d.\-]/g, ""));
+      push("cost", "Campaign Cost (the OS always writes its own, from payouts)", show(Number(c.cost)), sc, !(sc && Math.abs(sn - Number(c.cost)) < 0.005), true);
+    }
+    for (const h of INFO_COLUMNS) { const v = cell(r, h); if (v && v !== "Select") push(`info:${h}`, h, "", v, null, false); }
+  }
+  const { error } = await db.from("sheet_link_review").upsert(out, { onConflict: "campaign_id,tab,field" });
+  if (error) throw new Error(error.message);
+  // Fields from an older check that no longer apply (e.g. the row was not found this time).
+  await db.from("sheet_link_review").delete().eq("campaign_id", cid).eq("tab", ex.tab).lt("checked_at", now);
+  return { state, rows: base.sheet_rows, how, fields: out.length, differs: out.filter((o) => o.differs).length };
+}
+
+// Link a campaign to its row (admin, after Sam picked every differing field). Never run automatically.
+async function linkCampaign(cfg: Record<string, string>, cid: string, tab: string, by: string) {
+  const { data: ready, error: e0 } = await db.rpc("sheet_link_ready", { p_campaign: cid, p_tab: tab });
+  if (e0) throw new Error(e0.message);
+  if (!ready?.target_ok) throw new Error(`Switch the sheet tab setting to "${tab}" first.`);
+  if (!ready.reviewed || !ready.live) throw new Error("Run the check against the live sheet first.");
+  if (!ready.one_row) throw new Error("The check didn't find exactly one row for this campaign.");
+  if (Number(ready.unpicked) > 0) throw new Error(`Pick a side for ${ready.unpicked} field(s) first.`);
+  if (Date.now() - Date.parse(ready.checked_at) > 6 * 3600_000) throw new Error("The check is older than 6 hours; run it again.");
+  const { data: review } = await db.from("sheet_link_review").select("field,label,pick,sheet_value,os_writes,differs").eq("campaign_id", cid).eq("tab", tab);
+  if ((review ?? []).some((r) => r.field === "cost" && r.pick === "sheet")) throw new Error("Campaign Cost always comes from the OS payouts; pick the OS side.");
+  if ((review ?? []).some((r) => r.field === "campaign_market" && r.pick === "sheet")) throw new Error("Campaign Market comes from the OS budget split; pick the OS side (change the split if needed).");
+  const { data: c } = await db.from("campaign_sheet_rows").select("*").eq("id", cid).maybeSingle();
+  if (!c) throw new Error("Campaign not found");
+  const sheetRow = Number(ready.sheet_row);
+  const rowInfo = (review ?? []).find((r) => r.field === "_row");
+  const all = buildFields(c);
+  const fields: Record<string, unknown> = {};
+  const sheetPicks: string[] = [];
+  for (const r of review ?? []) {
+    if (!r.pick) continue;
+    if (r.pick === "sheet") { sheetPicks.push(r.field); continue; }
+    if (r.field === "cost") { fields["Campaign Cost"] = all["Campaign Cost"]; fields["Margin"] = all["Margin"]; continue; }
+    if (r.field === "campaign_market") { fields["Campaign Market"] = all["Campaign Market"]; continue; }
+    const col = r.field.startsWith("alloc:") ? r.field.slice(6) : FIELD_COLUMN[r.field];
+    if (col && col in all) fields[col] = all[col];
+  }
+  // The row must still show what the check saw (or, on a second run, what we wrote).
+  const seen = String(rowInfo?.sheet_value ?? "").replace(/^row \d+: /, "").split(" | ").map(norm).join("|");
+  const keyAfter = [fields["Artist Name"] ?? seen.split("|")[0], fields["Song Name (s) or Project Name"] ?? seen.split("|")[1], fields["Stellar PO no."] ?? seen.split("|")[2]].map(norm).join("|");
+  await ensureScript(cfg, tab);
+  const j = await callSheet(cfg, { action: "link_row", tab, campaign_id: cid, row: sheetRow, expect_key: [seen, keyAfter], fields });
+  if (tabNorm(j.sheet) !== tabNorm(tab)) throw new Error(`The sheet answered for tab "${j.sheet}" instead of "${tab}".`);
+  const now = new Date().toISOString();
+  // 1) baseline first, so a pull in between never mistakes the official row for sheet edits
+  const after = readSheetFields(j.headers, j.values, j.sheet);
+  const { error: e1 } = await db.from("campaign_sheet_sync").upsert({ campaign_id: cid, sheet_fields: after, sheet_row: j.row, sheet_key: [after.artist, after.song, after.po_number].map(norm).join("|"), last_error: null, sheet_note: `Linked to row ${j.row} of "${j.sheet}".`, sheet_note_at: now }, { onConflict: "campaign_id" });
+  if (e1) throw new Error(e1.message);
+  // 2) the fields Sam took from the sheet go into the campaign
+  let applied: string[] = [];
+  if (sheetPicks.length) {
+    const prevT = trackerFields(c);
+    const nowT: Record<string, any> = { ...prevT, alloc: { ...prevT.alloc } };
+    for (const f of sheetPicks) {
+      if (f.startsWith("alloc:")) { const m = f.slice(6); if (after.alloc[m] == null) delete nowT.alloc[m]; else nowT.alloc[m] = after.alloc[m]; }
+      else if (f in after) nowT[f] = after[f];
+    }
+    applied = await applyFromSheet(cid, prevT, nowT);
+  }
+  // 3) only now may it write to (and take edits from) the tab
+  const { error: e2 } = await db.from("campaign_sheet_links").upsert({ campaign_id: cid, tab: j.sheet, may_write: true, sheet_row: j.row, linked_at: now, linked_by: by, updated_at: now }, { onConflict: "campaign_id" });
+  if (e2) throw new Error(e2.message);
+  return { ok: true, row: j.row, wrote: Object.keys(fields), skipped: j.skipped, missing: j.missing, took_from_sheet: applied };
 }
 
 Deno.serve(async (req) => {
@@ -356,9 +614,12 @@ Deno.serve(async (req) => {
     if (!cfg?.sheet_sync_url) return json({ error: "The sheet connection isn't set up yet." }, 503);
     const now = new Date().toISOString();
     try {
-      const x = await callSheet(cfg, { action: "export" });
+      const L = await sheetLinks();
+      if (!L.open) await ensureScript(cfg, L.tab);
+      const x = await callSheet(cfg, { action: "export", tab: L.tab });
+      if (!L.open && tabNorm(x.sheet) !== tabNorm(L.tab)) throw new Error(`The sheet answered for tab "${x.sheet}" instead of "${L.tab}".`);
       await db.from("overview_snapshot").update({ sheet: x.sheet, sections: x.sections, headers: x.headers, rows: x.rows, synced_at: now, last_attempt_at: now, last_error: null }).eq("id", 1);
-      const pulled = await pullEdits(x);
+      const pulled = await pullEdits(x, L);
       return json({ ok: true, rows: x.rows.length, synced_at: now, updated_from_sheet: pulled });
     } catch (e) {
       const msg = String((e as Error).message).slice(0, 300);
@@ -370,6 +631,10 @@ Deno.serve(async (req) => {
   if (body?.action === "delete_row") {
     if (!(await teamMember(req))) return json({ error: "Sign in as a Stellar team member." }, 401);
     if (!cfg?.sheet_sync_url) return json({ error: "The sheet connection isn't set up yet." }, 503);
+    let L: Links;
+    try { L = await sheetLinks(); } catch (e) { return json({ error: String((e as Error).message) }, 500); }
+    if (!L.open) return json({ error: `Rows in the sheet tab "${L.tab}" are never deleted from the OS. Delete it in the sheet if needed (untick the sheet option to delete only the campaign).` }, 409);
+    if (body.campaign_id && !mayWrite(L, String(body.campaign_id))) return json({ error: "This campaign isn't linked to the sheet, so its row is left alone." }, 409);
     const keys: string[] = [];
     if (body.key) keys.push(String(body.key));
     if (body.campaign_id) {
@@ -382,7 +647,7 @@ Deno.serve(async (req) => {
       if (!body.row && sy?.sheet_row) body.row = sy.sheet_row;
     }
     try {
-      const r = await callSheet(cfg, { action: "delete_row", campaign_id: body.campaign_id ?? null, keys: [...new Set(keys)], row: body.row ?? null });
+      const r = await callSheet(cfg, { action: "delete_row", tab: L.tab, campaign_id: body.campaign_id ?? null, keys: [...new Set(keys)], row: body.row ?? null });
       if (r.row) {
         // Rows below moved up by one.
         const { data: below } = await db.from("campaign_sheet_sync").select("campaign_id,sheet_row").gt("sheet_row", r.row);
@@ -391,7 +656,7 @@ Deno.serve(async (req) => {
       }
       // Refresh the overview straight away.
       try {
-        const x = await callSheet(cfg, { action: "export" });
+        const x = await callSheet(cfg, { action: "export", tab: L.tab });
         const now = new Date().toISOString();
         await db.from("overview_snapshot").update({ sheet: x.sheet, sections: x.sections, headers: x.headers, rows: x.rows, synced_at: now, last_attempt_at: now, last_error: null }).eq("id", 1);
       } catch { /* the 5-minute refresh will catch up */ }
@@ -400,10 +665,48 @@ Deno.serve(async (req) => {
       return json({ error: String((e as Error).message).slice(0, 300) }, 502);
     }
   }
+  // Read any tab (read-only) into sheet_tab_exports. Team member or schedule.
+  if (body?.action === "export_tab") {
+    const by = await cronOrTeam(req, cfg);
+    if (!by) return json({ error: "Not allowed" }, 401);
+    if (!cfg?.sheet_sync_url) return json({ error: "The sheet connection isn't set up yet." }, 503);
+    const tab = String(body.tab ?? "").trim();
+    if (!tab) return json({ error: "Name the tab." }, 400);
+    const purpose = ["trial", "link_check", "freeze", "final"].includes(body.purpose) ? body.purpose : "trial";
+    try {
+      const { id, x } = await exportTab(cfg, tab, { header_row: Number(body.header_row) || undefined, first_row: Number(body.first_row) || undefined, purpose, by });
+      return json({ ok: true, export_id: id, sheet: x.sheet, rows: x.rows.length });
+    } catch (e) { return json({ error: String((e as Error).message).slice(0, 300) }, 502); }
+  }
+  // Compare a campaign with its row in a tab (from a stored copy, or a fresh live read). Writes nothing to the sheet.
+  if (body?.action === "link_preview") {
+    const by = await cronOrTeam(req, cfg);
+    if (!by) return json({ error: "Not allowed" }, 401);
+    const cid = String(body.campaign_id ?? ""), tab = String(body.tab ?? OFFICIAL_TAB);
+    try {
+      let exportId = body.export_id ? String(body.export_id) : null;
+      if (!exportId) {
+        if (!cfg?.sheet_sync_url) return json({ error: "The sheet connection isn't set up yet." }, 503);
+        exportId = (await exportTab(cfg, tab, { purpose: "link_check", by })).id;
+      }
+      return json({ ok: true, export_id: exportId, ...(await linkPreview(cid, tab, exportId)) });
+    } catch (e) { return json({ error: String((e as Error).message).slice(0, 300) }, 502); }
+  }
+  // Link a campaign to its row in the target tab. Admin only, after the review; writes the fields Sam
+  // picked for the OS into the row and the fields picked for the sheet into the campaign.
+  if (body?.action === "link_campaign") {
+    const by = await adminEmail(req);
+    if (!by) return json({ error: "Only an admin can link a campaign to the sheet." }, 401);
+    if (!cfg?.sheet_sync_url) return json({ error: "The sheet connection isn't set up yet." }, 503);
+    try { return json(await linkCampaign(cfg, String(body.campaign_id ?? ""), String(body.tab ?? OFFICIAL_TAB), by)); }
+    catch (e) { return json({ error: String((e as Error).message).slice(0, 300) }, 409); }
+  }
   if (body?.action === "next_po") {
     if (!(await teamMember(req))) return json({ error: "Sign in as a Stellar team member." }, 401);
     if (!cfg?.sheet_sync_url) return json({ po: null, sheet_error: "not configured" });
-    return json(await nextPo(cfg));
+    let L: Links;
+    try { L = await sheetLinks(); } catch (e) { return json({ po: null, sheet_error: String((e as Error).message) }); }
+    return json(await nextPo(cfg, L));
   }
   const { data: rows, error } = await db.rpc("claim_sheet_sync", { n: 20 });
   if (error) return new Response(JSON.stringify({ error: error.message }), { status: 500 });
@@ -414,8 +717,13 @@ Deno.serve(async (req) => {
   }
   let ok = 0;
   const failures: string[] = [];
+  let L: Links | null = null, setupError: string | null = null;
+  try {
+    L = await sheetLinks();
+    if (!L.open) await ensureScript(cfg, L.tab);
+  } catch (e) { setupError = String((e as Error).message); }
   for (const r of rows) {   // one at a time: the sheet script takes a lock anyway
-    try { await syncOne(r, cfg); ok++; } catch (e) {
+    try { if (setupError || !L) throw new Error(setupError ?? "no tab"); await syncOne(r, cfg, L); ok++; } catch (e) {
       const attempts = (r.attempts ?? 0) + 1;
       const wait = Math.min(2 ** attempts, 60);    // minutes
       failures.push(String((e as Error).message));

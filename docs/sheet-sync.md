@@ -11,3 +11,13 @@
 - It never writes the other invoicing columns, Comments, posts/deliverables columns or formula cells. Deleting a campaign leaves its row alone.
 - Recreated tab: same name and layout means it keeps working. Missing rows are re-added only on the next change. Pasted-in values flow *into* the OS.
 - New spreadsheet file: redeploy the script there, update SPREADSHEET_ID, and save the new web-app URL in `private.settings`.
+
+
+## Moving to the official tab (item 18, built 2026-12-08)
+- `private.settings.sheet_sync_tab` = the tab the sync uses (still "Copy of CAMPAIGN OVERVIEW FY26/27"). Change it first, then link.
+- `campaign_sheet_links` (campaign_id, tab, may_write, sheet_row): for any tab other than the copy tab, a campaign writes only if it has a link row with may_write. `private.sheet_may_write(id)`; `claim_sheet_sync()` drops pushes that may not write (note "Not linked to the sheet tab …").
+- Outside the copy tab: only tagged rows count, never append, never match by artist|song|PO, never delete (409); the Apps Script must answer `ping` with version 2 for that tab, otherwise everything stops.
+- New sheet-sync actions: `export_tab` (read-only copy into `sheet_tab_exports`), `link_preview` (compare one campaign with its row → `sheet_link_review`; picks via `sheet_link_review_pick`; Campaign Cost and Campaign Market are OS-only), `link_campaign` (admin; needs the target tab switched, a live check < 6 h old and a pick for every difference).
+- `same()` compares jsonb with sorted keys (fix 2026-12-08: the budget split was flagged as changed on every pull). European prices ("3.432,06") are read correctly on tabs other than the copy tab.
+- Safety copy before the switch: `sheet_move_backups` ("before tab switch 2026-12-08").
+- Apps Script v2 (`sheets/CampaignOverviewSync.gs`): tab from the request, `export` any tab read-only, `link_row`. Sam redeploys it (New version, same URL) and puts the secret back in line 17.
