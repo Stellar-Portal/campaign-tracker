@@ -1,27 +1,27 @@
 import { createClient } from "./vendor/supabase.esm.js";
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "./config.js?v=20261202g";
-import { mountReport, renderWall, openPostModal, flag, regionName, ago, engagement, ICON, copyLink, pct, isYT, platformName } from "./report.js?v=20261202g";
-import { renderRoster } from "./roster.js?v=20261202g";
-import { renderDiscover } from "./discover.js?v=20261202g";
-import { renderAnalytics, drillTitle } from "./analytics.js?v=20261202g";
-import { renderTrending } from "./trending.js?v=20261202g";
-import { renderInvoices, requestInvoiceDialog, statusPill as invoicePill } from "./invoices.js?v=20261202g";
-import { mountMoneyFlags, vendorFormDialog } from "./money.js?v=20261202g";
-import { afterStatusChange, creditNoteDialog, outcomeBadge } from "./credit-notes.js?v=20261202g";
-import { renderQuarterCheck, quarterCheckPrompt } from "./quarter-check.js?v=20261202g";
-import { mountInvoicePlan, makePlan, previewSplit } from "./invoice-plan.js?v=20261202g";
-import { renderDecks, figmaReminder } from "./decks.js?v=20261202g";
-import { mountTodoInOS, unmountTodoInOS } from "./todo.js?v=20261202g";
-import { renderClients, loadClients, SHEET_COUNTRY, sheetMarket } from "./clients.js?v=20261202g";
-import { confirmDialog } from "./dialog.js?v=20261202g";
-import { mountCampaignChat, unmountCampaignChat, chatIcon } from "./chat.js?v=20261202g";
-import { splitPeople, renderCampaignPayouts, renderPayoutsHome } from "./payouts.js?v=20261202g";
-import { renderCampaignCreators } from "./creators.js?v=20261202g";
-import { duplicateCampaignDialog, mountWrapup, wrapupDue } from "./campaign-tools.js?v=20261202g";
-import { mountNotifications, unmountNotifications } from "./notify.js?v=20261202g";
-import { renderMyWork } from "./mywork.js?v=20261202g";
-import { installInstant, loadKept, clearKept } from "./instant.js?v=20261202g";
-import { INVOICING_ENTITIES, CLIENT_COUNTRIES, CLIENT_MARKETS, CAMPAIGN_TYPES, RELEASE_TYPES, LABEL_TYPES, STATUSES, statusLabel, normalisePO } from "./sheet-lists.js?v=20261202g";
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "./config.js?v=20261208a";
+import { mountReport, renderWall, openPostModal, flag, regionName, ago, engagement, ICON, copyLink, pct, isYT, platformName } from "./report.js?v=20261208a";
+import { renderRoster } from "./roster.js?v=20261208a";
+import { renderDiscover } from "./discover.js?v=20261208a";
+import { renderAnalytics, drillTitle } from "./analytics.js?v=20261208a";
+import { renderTrending } from "./trending.js?v=20261208a";
+import { renderInvoices, requestInvoiceDialog, statusPill as invoicePill } from "./invoices.js?v=20261208a";
+import { mountMoneyFlags, vendorFormDialog } from "./money.js?v=20261208a";
+import { afterStatusChange, creditNoteDialog, outcomeBadge } from "./credit-notes.js?v=20261208a";
+import { renderQuarterCheck, quarterCheckPrompt } from "./quarter-check.js?v=20261208a";
+import { mountInvoicePlan, makePlan, previewSplit } from "./invoice-plan.js?v=20261208a";
+import { renderDecks, figmaReminder } from "./decks.js?v=20261208a";
+import { mountTodoInOS, unmountTodoInOS } from "./todo.js?v=20261208a";
+import { renderClients, loadClients, SHEET_COUNTRY, sheetMarket } from "./clients.js?v=20261208a";
+import { confirmDialog } from "./dialog.js?v=20261208a";
+import { mountCampaignChat, unmountCampaignChat, chatIcon } from "./chat.js?v=20261208a";
+import { splitPeople, renderCampaignPayouts, renderPayoutsHome } from "./payouts.js?v=20261208a";
+import { renderCampaignCreators } from "./creators.js?v=20261208a";
+import { duplicateCampaignDialog, mountWrapup, wrapupDue } from "./campaign-tools.js?v=20261208a";
+import { mountNotifications, unmountNotifications } from "./notify.js?v=20261208a";
+import { renderMyWork } from "./mywork.js?v=20261208a";
+import { installInstant, loadKept, clearKept } from "./instant.js?v=20261208a";
+import { INVOICING_ENTITIES, CLIENT_COUNTRIES, CLIENT_MARKETS, CAMPAIGN_TYPES, RELEASE_TYPES, LABEL_TYPES, STATUSES, statusLabel, normalisePO } from "./sheet-lists.js?v=20261208a";
 
 const sb = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 // Instant pages (instant.js): reads come back at once from what this browser kept, then refresh in the
@@ -434,7 +434,12 @@ function savePrefs(section, value) {
 // ---------- Campaign overview: the backlog sheet, linked to the tracker ----------
 // The sheet ("Copy of CAMPAIGN OVERVIEW FY26/27") is mirrored into overview_snapshot every 5 minutes.
 // Each row is matched to a tracker campaign by Artist + Song + PO (or the row the tracker last wrote).
-const SHEET_URL = "https://docs.google.com/spreadsheets/d/1e3ce1Q7uW5iH4FQqN9Oo_Dw5Y51UcBx87nOAz1wp6Tk/edit#gid=1649746959";
+const SHEET_BASE = "https://docs.google.com/spreadsheets/d/1e3ce1Q7uW5iH4FQqN9Oo_Dw5Y51UcBx87nOAz1wp6Tk/edit";
+const SHEET_URL = `${SHEET_BASE}#gid=1649746959`;
+// Until the OS switched to the team's official tab it worked on a copy. On the official tab the OS
+// never adds or deletes rows (only linked campaigns write), so those buttons are only offered on the copy.
+const COPY_TAB = "Copy of CAMPAIGN OVERVIEW FY26/27";
+const onCopyTab = (tab) => !tab || tab === COPY_TAB;
 const normKey = (...v) => v.map((x) => String(x ?? "").trim().toLowerCase().replace(/\s+/g, " ")).join("|");
 const blankCell = (v) => { const t = String(v ?? "").trim(); return t === "" || t === "Select"; };
 const sheetNumber = (v) => { const t = String(v ?? "").replace(/[^\d.\-]/g, ""); return t && !isNaN(Number(t)) ? Number(t) : null; };
@@ -521,7 +526,8 @@ async function renderOverview(token) {
   const byId = new Map((camps ?? []).map((c) => [c.id, c]));
   const byKey = new Map((camps ?? []).filter((c) => c.po_number).map((c) => [normKey(c.artist, c.song, c.po_number), c]));
   const byRow = new Map((syncs.data ?? []).filter((x) => x.sheet_row).map((x) => [x.sheet_row, byId.get(x.campaign_id)]));
-  for (const r of rows) r.camp = (r.cid && byId.get(r.cid)) || byKey.get(normKey(r.f["Artist Name"], r.f["Song Name (s) or Project Name"], r.f["Stellar PO no."])) || byRow.get(r.row) || null;
+  const copy = onCopyTab(OV_SHEET);
+  for (const r of rows) r.camp = (r.cid && byId.get(r.cid)) || byKey.get(normKey(r.f["Artist Name"], r.f["Song Name (s) or Project Name"], r.f["Stellar PO no."])) || (copy ? byRow.get(r.row) : null) || null;
   const linked = new Set(rows.map((r) => r.camp?.id).filter(Boolean));
   const notInSheet = (camps ?? []).filter((c) => !linked.has(c.id));
 
@@ -744,6 +750,7 @@ async function renderOverview(token) {
   function step(d) { const i = current.findIndex((r) => r.row === openRow); const nx = current[i + d]; if (nx) openPanel(nx); }
   function nextStep(r) {
     const status = v(r, "Status"), inv = v(r, "Invoice Status") === "Invoiced", paid = v(r, "Paid") === "Paid";
+    if (!r.camp && !copy) return { text: "Not in the OS yet. It comes in with the move off the sheet in January." };
     if (!r.camp) return { text: "Not in the tracker yet. Create it to track posts and keep this row in sync.", btn: `<button type="button" data-create="${r.row}">Create in tracker</button>` };
     if (paid) return { text: "Paid. Nothing left to do." };
     if (inv) return { text: `Invoiced${v(r, "Invoice #") ? ` (#${esc(v(r, "Invoice #"))})` : ""}. Waiting for the client to pay.`, btn: `<a class="btn" href="#/invoices">Invoices</a>` };
@@ -803,11 +810,11 @@ async function renderOverview(token) {
       <details class="ov2-more"><summary>All details</summary>${details(r)}</details>
       <div class="ov2-next${ns.warn ? " warn" : ""}"><small>Next step</small><div><span>${ns.text}</span>${ns.btn ?? ""}</div></div>
       <div class="ov2-pfoot">
-        ${r.camp ? `<a class="btn primary" href="#/c/${esc(r.camp.id)}">Open campaign</a>` : `<button type="button" class="primary" data-create="${r.row}">Create in tracker</button>`}
+        ${r.camp ? `<a class="btn primary" href="#/c/${esc(r.camp.id)}">Open campaign</a>` : copy ? `<button type="button" class="primary" data-create="${r.row}">Create in tracker</button>` : ""}
         <details class="ov2-menu"><summary aria-label="More actions">⋯</summary><div>
           ${r.camp ? `<a href="#/c/${esc(r.camp.id)}/edit">Edit campaign</a><button type="button" data-ovdup="${esc(r.camp.id)}">Duplicate…</button>` : ""}
-          <a href="${SHEET_URL}&range=A${r.row}" target="_blank" rel="noopener">Open in the sheet ↗</a>
-          <button type="button" class="danger" data-ovdel="${r.row}">Delete…</button></div></details>
+          <a href="${copy ? `${SHEET_URL}&range=A${r.row}` : SHEET_BASE}" target="_blank" rel="noopener">Open in the sheet ↗</a>
+          ${copy ? `<button type="button" class="danger" data-ovdel="${r.row}">Delete…</button>` : ""}</div></details>
       </div>`;
     panel.querySelector(".ov2-x").onclick = closePanel;
     panel.querySelectorAll("[data-step]").forEach((b) => (b.onclick = () => step(Number(b.dataset.step))));
@@ -1476,8 +1483,11 @@ async function archiveInstead(c, trail) {
 async function deleteCampaignFlow(c, after = () => go("#/campaigns")) {
   const trail = await moneyTrail(c.id);
   if (trail.length) { if (await archiveInstead(c, trail)) after(); return false; }
-  const { data: sync } = await sb.from("campaign_sheet_sync").select("sheet_row,sheet_key").eq("campaign_id", c.id).maybeSingle();
-  const inSheet = !!(sync?.sheet_key || c.po_number);
+  const [{ data: sync }, { data: snapTab }] = await Promise.all([
+    sb.from("campaign_sheet_sync").select("sheet_row,sheet_key").eq("campaign_id", c.id).maybeSingle(),
+    sb.from("overview_snapshot").select("sheet").eq("id", 1).maybeSingle(),
+  ]);
+  const inSheet = onCopyTab(snapTab?.sheet) && !!(sync?.sheet_key || c.po_number);
   const ans = await confirmDialog({
     title: `Delete ${c.artist}${c.song ? ` – ${c.song}` : ""}?`,
     body: "Its posts, folders and client links are removed from the tracker. This can't be undone.",

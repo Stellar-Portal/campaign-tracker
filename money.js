@@ -10,7 +10,7 @@ export const money = (v, cur) => {
   catch { return `${Number(v).toLocaleString("en")} ${cur ?? ""}`.trim(); }
 };
 const day = (d) => (d ? new Date(`${String(d).slice(0, 10)}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "");
-import { creditNoteDialog, outcomeDialog, onHoldDialog, outcomeLabel, campaignCreditNotesHtml, creditNotesBlock, cancelCreditNote } from "./credit-notes.js?v=20261202g";
+import { creditNoteDialog, outcomeDialog, onHoldDialog, outcomeLabel, campaignCreditNotesHtml, creditNotesBlock, cancelCreditNote } from "./credit-notes.js?v=20261208a";
 
 // Everything the flags need, for one campaign or all of them. The flags themselves are worked out by the
 // database (view campaign_money_flags); this only fetches them and the campaigns they belong to.
