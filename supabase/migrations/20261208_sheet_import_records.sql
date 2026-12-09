@@ -303,3 +303,7 @@ begin
 end $$;
 revoke all on function public.sheet_import_summarize(uuid) from public, anon, authenticated;
 grant execute on function public.sheet_import_summarize(uuid) to service_role;
+
+-- 2026-12-09: part of a shared invoice that belongs to each record (split by price in USD at the invoice date).
+alter table public.sheet_invoice_matches add column if not exists share numeric;
+comment on column public.sheet_invoice_matches.share is 'Part of a shared invoice that belongs to this record (by its price in USD at the invoice date); null = all of it.';

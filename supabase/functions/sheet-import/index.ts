@@ -49,12 +49,19 @@ Deno.serve(async (req) => {
   const [fy, t26] = await Promise.all([latestExport(TAB_FY, body.fy_export_id), latestExport(TAB_2026, body.t26_export_id)]);
   const [{ data: invoices }, { data: clients }, { data: entities }, { data: camps }, { data: reqs }, { data: overrides }] = await Promise.all([
     db.from("economic_invoices").select("invoice_no,invoice_date,customer_no,customer,title,currency,amount"),
-    db.from("clients").select("id,name,aliases"),
-    db.from("client_entities").select("id,client_id,legal_name,aliases"),
+    db.from("clients").select("id,name,aliases,group_id"),
+    db.from("client_entities").select("id,client_id,legal_name,aliases,economic_numbers"),
     db.from("campaigns").select("id,artist,song,po_number"),
     db.from("invoice_requests").select("campaign_id,invoice_date,status"),
     db.from("sheet_import_overrides").select("kind,source_tab,row_key,row_occurrence,invoice_no,client_id,value").eq("active", true),
   ]);
+  // ECB rates (units per USD) for splitting shared invoices by each row's price in USD at the invoice date
+  const rates: Record<string, [string, number][]> = {};
+  for (let from = 0; ; from += 1000) {
+    const { data: fx } = await db.from("fx_rate_history").select("currency,rate_date,per_usd").gte("rate_date", "2025-10-01").order("rate_date").range(from, from + 999);
+    for (const r of fx ?? []) (rates[r.currency] ??= []).push([r.rate_date, Number(r.per_usd)]);
+    if (!fx || fx.length < 1000) break;
+  }
   const dated = new Set((reqs ?? []).filter((r) => r.invoice_date && r.status !== "cancelled").map((r) => r.campaign_id));
   const { data: runRow, error: e0 } = await db.from("sheet_import_runs").insert({
     kind: body.action, started_by: by,
@@ -66,7 +73,7 @@ Deno.serve(async (req) => {
     const out = run({
       fy: fy as any, t26: t26 as any, invoices: (invoices ?? []).map((i) => ({ ...i, amount: Number(i.amount) })) as any,
       clients: clients ?? [], entities: entities ?? [],
-      campaigns: (camps ?? []).map((c) => ({ ...c, has_invoice_date: dated.has(c.id) })), overrides: (overrides ?? []) as any,
+      campaigns: (camps ?? []).map((c) => ({ ...c, has_invoice_date: dated.has(c.id) })), overrides: (overrides ?? []) as any, rates,
       newId: () => crypto.randomUUID(),
     });
     const cols = ["id", "source_tab", "source_row", "row_key", "row_occurrence", "disposition", "disposition_note", "os_campaign_id", "duplicate_of", "sheet_status", "artist", "song", "release_type",
@@ -75,7 +82,7 @@ Deno.serve(async (req) => {
       "price", "currency", "po_number", "campaign_cost", "margin_pct", "sheet_invoice_state", "sheet_invoice_status_raw", "sheet_invoice_numbers", "sheet_invoice_date", "paid_raw", "date_paid", "notes",
       "notes_before", "comments", "invoice_state", "invoiced_net", "invoiced_currency", "invoice_count", "money_date", "money_date_source", "money_estimated", "flags", "raw"];
     await insertAll("sheet_records", out.recs.map((r) => { const o: any = { run_id: runId }; for (const c of cols) o[c] = r[c] ?? (c === "flags" ? [] : c === "money_estimated" ? false : c === "invoice_count" ? 0 : null); return o; }));
-    await insertAll("sheet_invoice_matches", out.matches.map((m) => ({ run_id: runId, invoice_no: m.invoice_no, record_id: m.record_id ?? null, campaign_id: m.campaign_id ?? null, role: m.role, method: m.method, confidence: m.confidence, score: m.score, counted: m.counted, shared: m.shared, note: m.note })));
+    await insertAll("sheet_invoice_matches", out.matches.map((m) => ({ run_id: runId, invoice_no: m.invoice_no, record_id: m.record_id ?? null, campaign_id: m.campaign_id ?? null, role: m.role, method: m.method, confidence: m.confidence, score: m.score, counted: m.counted, shared: m.shared, share: m.share ?? null, note: m.note })));
     await insertAll("sheet_invoice_review", out.review.map((v) => ({ run_id: runId, ...v })));
     const { data: summary, error: e1 } = await db.rpc("sheet_import_summarize", { p_run: runId });
     if (e1) throw new Error(e1.message);
