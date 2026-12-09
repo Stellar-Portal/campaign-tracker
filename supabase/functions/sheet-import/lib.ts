@@ -12,6 +12,8 @@ export type Override = { kind: string; source_tab: string | null; row_key: strin
 
 export const TAB_FY = "CAMPAIGN OVERVIEW FY26/27";
 export const TAB_2026 = "CAMPAIGN OVERVIEW 2026";
+export const TAB_2025 = "OVERVIEW 2025";   // calendar 2025: a row counts only when a 2026 invoice matches it (Sam, 2026-12-09)
+const tabLbl = (r: { source_tab: string; source_row: number }) => `${r.source_tab === TAB_FY ? "FY" : r.source_tab === TAB_2025 ? "2025" : "2026"} row ${r.source_row}`;
 
 // ---------- text helpers ----------
 export const strip = (s: unknown) => String(s ?? "").normalize("NFKD").replace(/[̀-ͯ]/g, "");
@@ -51,7 +53,6 @@ export function sheetDate(v: unknown, yearFor: (month: number) => number): strin
   return `${y}-${pad(mo)}-${pad(d)}`;
 }
 const yearFY = (mo: number) => (mo >= 4 ? 2026 : 2027);   // same rule as the sheet sync for the FY26/27 tab
-const year2026 = () => 2026;
 
 // ---------- regions ----------
 const WEST = new Set(["latam", "latin", "us", "usa", "mx", "mexico", "br", "brazil", "brasil", "colombia", "co", "chile", "cl", "argentina", "ar", "pe", "peru", "gt", "guatemala", "canada", "conosur", "cono", "sur", "la", "ny", "uruguay", "paraguay", "americas"]);
@@ -126,20 +127,30 @@ export function parseFY(t: Tab, newId: () => string): Rec[] {
   });
 }
 
-export function parse2026(t: Tab, newId: () => string): Rec[] {
+export function parse2026(t: Tab, newId: () => string): Rec[] { return parseCalendar(t, newId, 2026); }
+// OVERVIEW 2025: same columns as the 2026 tab (region in "Market (% spends)", no client column); DD/MM without a
+// year = 2025, except December dates among the first rows (before any Feb–Nov date), which are December 2024.
+export function parse2025(t: Tab, newId: () => string): Rec[] { return parseCalendar(t, newId, 2025); }
+
+function parseCalendar(t: Tab, newId: () => string, year: 2025 | 2026): Rec[] {
+  let midYearSeen = false;
   return t.rows.map((r) => {
     const g = cellGetter(t.headers, r.values);
     const flags: string[] = [];
-    const reg = region(g("Campaign Region"));
-    if (reg.unclear || (!reg.region && g("Campaign Region"))) flags.push("region_unclear");
+    const regRaw = g("Campaign Region") || g("Market (% spends)");
+    const reg = region(regRaw.replace(/\d+\s*%/g, " "));
+    if (reg.unclear || (!reg.region && regRaw)) flags.push("region_unclear");
     const posts: Record<string, string> = {};
     for (const c of POST_COLS.slice(1)) if (g(c)) posts[c] = g(c);
     const requested = g("Requested").toUpperCase() === "TRUE", invoiced = g("Invoiced").toUpperCase() === "TRUE";
-    let start = sheetDate(g("Start date"), year2026);
+    const mo0 = Number((g("Start date").match(/^\d{1,2}[\/.](\d{1,2})$/) ?? [])[1] ?? 0);
+    if (mo0 >= 2 && mo0 <= 11) midYearSeen = true;
+    const yearOf = (mo: number) => (year === 2025 ? (mo === 12 && !midYearSeen ? 2024 : 2025) : 2026);
+    let start = sheetDate(g("Start date"), yearOf);
     const song = g("Song(s)"), artist = g("Artist");
     // A start after June in the Jan–Jun tab was typed month/day (Sam, 2026-12-08: e.g. 05/11 = 11 May),
     // except later months of a retainer, which really run into July/August.
-    if (start && start > "2026-06-30" && !/month|retainer/i.test(`${artist} ${song}`)) {
+    if (year === 2026 && start && start > "2026-06-30" && !/month|retainer/i.test(`${artist} ${song}`)) {
       const m = g("Start date").match(/^(\d{1,2})[\/.](\d{1,2})$/);
       const swapped = m && Number(m[1]) <= 12 ? `2026-${pad(Number(m[1]))}-${pad(Number(m[2]))}` : null;
       if (swapped && swapped <= "2026-06-30") { start = swapped; flags.push("start_date_read_month_day"); }
@@ -153,13 +164,13 @@ export function parse2026(t: Tab, newId: () => string): Rec[] {
       client_market_raw: g("Customer Location Sub Group") || null, client_market: market(g("Customer Location Sub Group")),
       contact_name: null, contact_email: null, label_type: g("Type (Major / Indie)") || null, under_nda: null,
       dri: g("Reference person") || null, communication: g("COMMUNICATION") || null,
-      campaign_region: reg.region, campaign_region_raw: g("Campaign Region") || null, campaign_type: null,
-      start_date: start, end_date: sheetDate(g("End date"), year2026), duration: null,
+      campaign_region: reg.region, campaign_region_raw: regRaw || null, campaign_type: null,
+      start_date: start, end_date: sheetDate(g("End date"), yearOf), duration: null,
       capcut_eta: g("Capcut ETA") || null, deliverables: g("DELIVERABLES") || null, posts: Object.keys(posts).length ? posts : null, allocations: null,
       price: money(g("Price")), currency: cur(g("Currency")), po_number: g("PO no.") || null, campaign_cost: null, margin_pct: null,
       sheet_invoice_state: invoiced ? "invoiced" : requested ? "requested" : "not_invoiced",
       sheet_invoice_status_raw: `Requested ${requested ? "TRUE" : "FALSE"}, Invoiced ${invoiced ? "TRUE" : "FALSE"}`,
-      sheet_invoice_numbers: numbers.length ? numbers : null, sheet_invoice_date: sheetDate(g("Date"), year2026),
+      sheet_invoice_numbers: numbers.length ? numbers : null, sheet_invoice_date: sheetDate(g("Date"), yearOf),
       paid_raw: null, date_paid: null, notes: g("NOTES") || null, notes_before: g("Notes before starting campaign") || null, comments: null,
       raw: { values: r.values }, _status_kind: "finished", _on_hold: false,
     } as Rec;
@@ -223,12 +234,26 @@ export function prepareInvoices(list: Invoice[], overrides: Override[]): InvStat
 export type Match = { invoice_no: number; record_id?: string; campaign_id?: string; role: "invoice" | "credit_note" | "reissue"; method: string; confidence: "high" | "medium" | "low"; score: number; counted: boolean; shared: boolean; note: string | null; share?: number };
 
 // Title words, plus neighbouring words joined ("pink pantheress" also gives "pinkpantheress").
+const tsCache = new WeakMap<object, Set<string>>();
 function titleSet(i: InvState) {
+  const hit = tsCache.get(i); if (hit) return hit;
   const raw = nz(cleanTitle(i.title)).split(" ").filter(Boolean);
   const set = new Set(i.tt);
   for (let k = 0; k + 1 < raw.length; k++) set.add(raw[k] + raw[k + 1]);
+  tsCache.set(i, set);
   return set;
 }
+const rowCache = new WeakMap<object, { at: string[]; parts: { words: string[]; initials: string | null }[]; st: string[]; co: string[]; cn: string }>();
+function rowToks(r: Rec) {
+  let c = rowCache.get(r);
+  if (!c) {
+    c = { at: toks(r.artist), parts: artistParts(r.artist), st: toks(r.song), co: coToks(`${r.client_text ?? ""} ${r.invoicing_entity_text ?? ""}`), cn: r.client_text ? nz(r.client_text) : "" };
+    rowCache.set(r, c);
+  }
+  return c;
+}
+const custCache = new WeakMap<object, Set<string>>();
+const custToks = (i: InvState) => { let c = custCache.get(i); if (!c) { c = new Set(coToks(i.customer)); custCache.set(i, c); } return c; };
 // Each artist in a row ("A & B", "A x B", "A ft. B", "A, B"), as words; plus initials of a multi-word name.
 const ARTIST_SPLIT = /\s*(?:&|,|\+|\/|\bx\b|\bft\.?|\bfeat\.?|\by\b|\band\b|\bwith\b)\s*/i;
 function artistParts(artist: unknown) {
@@ -236,8 +261,9 @@ function artistParts(artist: unknown) {
   return parts.map((p) => ({ words: p, initials: p.length >= 2 ? p.map((w) => w[0]).join("") : null }));
 }
 function artistScore(r: Rec, set: Set<string>) {
-  let best = overlap(toks(r.artist), set);
-  for (const p of artistParts(r.artist)) {
+  const rt = rowToks(r);
+  let best = overlap(rt.at, set);
+  for (const p of rt.parts) {
     best = Math.max(best, overlap(p.words, set));
     if (p.initials && p.initials.length >= 2 && set.has(p.initials)) best = Math.max(best, 1);
   }
@@ -254,8 +280,9 @@ function custLink(ctx: Ctx, r: Rec, i: InvState): 0 | 1 | 2 {
     const g = ctx.groupOf.get(r.client_id);
     if (g && [...cs].some((c) => ctx.groupOf.get(c) === g)) return 2;
   }
-  if (r.client_text && ctx.learned.get(String(i.customer_no ?? ""))?.has(nz(r.client_text))) return 2;
-  return overlap(coToks(`${r.client_text ?? ""} ${r.invoicing_entity_text ?? ""}`), new Set(coToks(i.customer))) > 0 ? 1 : 0;
+  const rt = rowToks(r);
+  if (rt.cn && ctx.learned.get(String(i.customer_no ?? ""))?.has(rt.cn)) return 2;
+  return overlap(rt.co, custToks(i)) > 0 ? 1 : 0;
 }
 const custMatch = (ctx: Ctx, r: Rec, i: InvState) => custLink(ctx, r, i) > 0;
 export function usdPer(rates: Rates, cur: string | null, date: string): number | null {
@@ -269,7 +296,7 @@ export function usdPer(rates: Rates, cur: string | null, date: string): number |
 
 function score(ctx: Ctx, r: Rec, i: InvState) {
   const set = titleSet(i);
-  const st = toks(r.song);
+  const st = rowToks(r).st;
   const a = artistScore(r, set), s = overlap(st, set);
   const amtEq = r.price != null && Math.abs(r.price - i.net) < 0.01 && (r.currency ?? "") === i.cur;
   const cust = custMatch(ctx, r, i);
@@ -296,9 +323,11 @@ export function matchAll(recs: Rec[], inv: InvState[], campaigns: Campaign[], ov
   const counted = (r: Rec) => r.disposition !== "already_in_os" && r.disposition !== "duplicate" && r.disposition !== "not_a_campaign";
   const ovFor = (r: Rec, kind: string) => overrides.filter((o) => o.kind === kind && o.source_tab === r.source_tab && o.row_key === r.row_key && o.row_occurrence === r.row_occurrence);
   const billed = new Map<string, number>();   // record → amount matched so far (row currency)
+  const liveRows = new Set<string>();         // records with a counted (not credited) invoice
   const add = (r: Rec, i: InvState, method: string, conf: Match["confidence"], sc: number, note: string | null, shared = false) => {
     matches.push({ invoice_no: i.invoice_no, record_id: r.id, role: i.kind === "credit_note" ? "credit_note" : i.reissue_of ? "reissue" : "invoice", method, confidence: conf, score: Math.round(sc * 100) / 100, counted: i.counted, shared, note });
     used.set(i.invoice_no, [...(used.get(i.invoice_no) ?? []), r.id]);
+    if (i.counted && i.kind !== "credit_note") liveRows.add(r.id);
     if (i.counted && i.cur === r.currency) billed.set(r.id, (billed.get(r.id) ?? 0) + i.net);
     if (i.pair != null && i.kind === "invoice") {
       const c = byNo.get(String(i.pair));
@@ -309,7 +338,7 @@ export function matchAll(recs: Rec[], inv: InvState[], campaigns: Campaign[], ov
     }
   };
   const learn = (r: Rec, i: InvState) => { if (!r.client_text) return; const k = String(i.customer_no ?? ""); ctx.learned.set(k, new Set([...(ctx.learned.get(k) ?? []), nz(r.client_text)])); };
-  const hasLive = (r: Rec) => matches.some((m) => m.record_id === r.id && m.role !== "credit_note" && byNo.get(String(m.invoice_no))!.counted);
+  const hasLive = (r: Rec) => liveRows.has(r.id);
   const wantsInvoice = (r: Rec) => (r.sheet_invoice_state === "invoiced" ? 2 : r.sheet_invoice_state === "requested" ? 1 : 0);
   // A) Sam's manual matches, B) the sheet's own invoice numbers
   for (const r of recs.filter(counted)) {
@@ -326,7 +355,7 @@ export function matchAll(recs: Rec[], inv: InvState[], campaigns: Campaign[], ov
     for (const m of matches) if (m.invoice_no === no) m.shared = true;
   }
   const noMatch = new Set(overrides.filter((o) => o.kind === "no_match").map((o) => `${o.source_tab}|${o.row_key}|${o.row_occurrence}|${o.invoice_no}`));
-  const allowed = (r: Rec, i: InvState) => counted(r) && !noMatch.has(`${r.source_tab}|${r.row_key}|${r.row_occurrence}|${i.invoice_no}`);
+  const allowed = (r: Rec, i: InvState) => counted(r) && (!noMatch.size || !noMatch.has(`${r.source_tab}|${r.row_key}|${r.row_occurrence}|${i.invoice_no}`));
   const open = () => inv.filter((i) => i.kind === "invoice" && i.category === "campaign" && !used.has(i.invoice_no));
   // C) title words (artist, song), amount, customer, date
   const cands: { r: Rec; i: InvState; sc: number; conf: Match["confidence"] }[] = [];
@@ -343,7 +372,7 @@ export function matchAll(recs: Rec[], inv: InvState[], campaigns: Campaign[], ov
       if (c.conf !== "high" && !fits) continue;
     }
     const close = cands.filter((x) => x.i === c.i && x.r !== c.r && c.sc - x.sc < 0.3 && !used.has(x.i.invoice_no) && !hasLive(x.r));
-    add(c.r, c.i, "title", close.length ? "low" : c.conf, c.sc, close.length ? `also close: ${close.map((x) => `${x.r.source_tab === TAB_FY ? "FY" : "2026"} row ${x.r.source_row}`).join(", ")}` : null);
+    add(c.r, c.i, "title", close.length ? "low" : c.conf, c.sc, close.length ? `also close: ${close.map((x) => `${tabLbl(x.r)}`).join(", ")}` : null);
     learn(c.r, c.i);   // the customer is right even when the exact row is unsure
   }
   // E) one invoice for several rows or months: rows of the same customer or named in the title whose prices add up to it
@@ -385,7 +414,7 @@ export function matchAll(recs: Rec[], inv: InvState[], campaigns: Campaign[], ov
     const top = cs[0], tied = cs.filter((c) => c !== top && c.link === top.link && wantsInvoice(c.r) === wantsInvoice(top.r));
     if (!i.tt.length && top.link < 2 && tied.length) continue;   // a bare title, a loose customer link and several rows that fit: too unsure
     const conf = tied.length || top.link < 2 ? "low" : "medium";
-    add(top.r, i, "customer_amount", conf, 1, tied.length ? `same amount and customer also fits: ${tied.slice(0, 3).map((x) => `${x.r.source_tab === TAB_FY ? "FY" : "2026"} row ${x.r.source_row}`).join(", ")}`
+    add(top.r, i, "customer_amount", conf, 1, tied.length ? `same amount and customer also fits: ${tied.slice(0, 3).map((x) => `${tabLbl(x.r)}`).join(", ")}`
       : top.link < 2 ? "same amount and dates; customer only loosely linked" : "same customer, amount and dates; title doesn't name the row");
   }
   multi(false);  // bare titles ("Trigger Campaigns") after the single-amount matches
@@ -416,9 +445,9 @@ export function matchAll(recs: Rec[], inv: InvState[], campaigns: Campaign[], ov
 }
 
 // ---------- the whole run ----------
-export function run(input: { fy: Tab; t26: Tab; invoices: Invoice[]; clients: Client[]; entities: Entity[]; campaigns: Campaign[]; overrides: Override[]; rates?: Rates; newId: () => string }) {
+export function run(input: { fy: Tab; t26: Tab; t25?: Tab | null; invoices: Invoice[]; clients: Client[]; entities: Entity[]; campaigns: Campaign[]; overrides: Override[]; rates?: Rates; newId: () => string }) {
   const { fy, t26, clients, entities, campaigns, overrides, newId } = input;
-  const recs = [...parseFY(fy, newId), ...parse2026(t26, newId)];
+  const recs = [...parseFY(fy, newId), ...parse2026(t26, newId), ...(input.t25 ? parse2025(input.t25, newId) : [])];
   // occurrence of the same key inside a tab
   const seen = new Map<string, number>();
   for (const r of recs) { const k = `${r.source_tab}|${r.row_key}`; const n = (seen.get(k) ?? 0) + 1; seen.set(k, n); r.row_occurrence = n; if (n > 1) r.flags.push("same_row_key_twice_in_tab"); }
@@ -432,9 +461,9 @@ export function run(input: { fy: Tab; t26: Tab; invoices: Invoice[]; clients: Cl
   for (const r of recs) {
     const os = campaigns.find((c) => sameCampaign(r as any, c));
     if (os) { r.disposition = "already_in_os"; r.os_campaign_id = os.id; r.disposition_note = "already an OS campaign"; continue; }
-    if (r.source_tab === TAB_2026) {
-      const fyTwin = recs.find((x) => x.source_tab === TAB_FY && sameCampaign(r as any, x as any));
-      if (fyTwin) { r.disposition = "duplicate"; r.duplicate_of = `${TAB_FY} row ${fyTwin.source_row}`; r.disposition_note = "also in the FY26/27 tab (that row counts)"; continue; }
+    if (r.source_tab === TAB_2026 || r.source_tab === TAB_2025) {
+      const twin = recs.find((x) => (x.source_tab === TAB_FY || (r.source_tab === TAB_2025 && x.source_tab === TAB_2026)) && sameCampaign(r as any, x as any));
+      if (twin) { r.disposition = "duplicate"; r.duplicate_of = `${twin.source_tab} row ${twin.source_row}`; r.disposition_note = `also in the ${twin.source_tab === TAB_FY ? "FY26/27" : "2026"} tab (that row counts)`; continue; }
     }
     if (!r.artist && !r.song && !r.po_number) { r.disposition = "not_a_campaign"; continue; }
     r.disposition = r._status_kind === "running" ? "becomes_campaign" : "record";   // On Hold too (Sam, 2026-12-08)
@@ -470,7 +499,15 @@ export function run(input: { fy: Tab; t26: Tab; invoices: Invoice[]; clients: Cl
   const custClients = new Map<string, Set<string>>();
   for (const e of entities) if (e.client_id) for (const n of e.economic_numbers ?? []) custClients.set(String(n), new Set([...(custClients.get(String(n)) ?? []), e.client_id]));
   const ctx: Ctx = { custClients, groupOf: new Map(clients.map((c) => [c.id, c.group_id ?? null])), learned: new Map(), rates: input.rates ?? {} };
-  const { matches, suggestions, used } = matchAll(recs, inv, campaigns, overrides, ctx);
+  // 2026 and FY26/27 rows first; the 2025 tab only gets the invoices nobody else took (Sam, 2026-12-09)
+  const main = recs.filter((r) => r.source_tab !== TAB_2025), old = recs.filter((r) => r.source_tab === TAB_2025);
+  const p1 = matchAll(main, inv, campaigns, overrides, ctx);
+  const p2 = old.length ? matchAll(old, inv.filter((i) => !p1.used.has(i.invoice_no)), [], overrides, ctx) : { matches: [] as Match[], suggestions: [] as Match[], used: new Map<number, string[]>() };
+  const matches = [...p1.matches, ...p2.matches], suggestions = p1.suggestions;
+  const used = new Map([...p1.used, ...p2.used]);
+  // a 2025 row without a 2026 invoice is not imported
+  const keep25 = new Set(p2.matches.map((m) => m.record_id));
+  for (let k = recs.length - 1; k >= 0; k--) if (recs[k].source_tab === TAB_2025 && !keep25.has(recs[k].id)) recs.splice(k, 1);
   // money per record
   const byNo = new Map(inv.map((i) => [i.invoice_no, i]));
   for (const r of recs) {

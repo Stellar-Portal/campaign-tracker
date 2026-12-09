@@ -5,7 +5,7 @@
 // Called by the schedule secret (x-cron-secret, same as sheet-sync) or a signed-in admin.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
-import { run, TAB_FY, TAB_2026 } from "./lib.ts";
+import { run, TAB_FY, TAB_2026, TAB_2025 } from "./lib.ts";
 
 function serviceKey(): string {
   const raw = Deno.env.get("SUPABASE_SECRET_KEYS");
@@ -47,6 +47,7 @@ Deno.serve(async (req) => {
   try { body = await req.json(); } catch { /* empty */ }
   if (body.action !== "trial" && body.action !== "final") return json({ error: "Unknown action" }, 400);
   const [fy, t26] = await Promise.all([latestExport(TAB_FY, body.fy_export_id), latestExport(TAB_2026, body.t26_export_id)]);
+  const t25 = body.skip_2025 ? null : await latestExport(TAB_2025, body.t25_export_id).catch(() => null);   // optional third source
   const [{ data: invoices }, { data: clients }, { data: entities }, { data: camps }, { data: reqs }, { data: overrides }] = await Promise.all([
     db.from("economic_invoices").select("invoice_no,invoice_date,customer_no,customer,title,currency,amount"),
     db.from("clients").select("id,name,aliases,group_id"),
@@ -65,13 +66,13 @@ Deno.serve(async (req) => {
   const dated = new Set((reqs ?? []).filter((r) => r.invoice_date && r.status !== "cancelled").map((r) => r.campaign_id));
   const { data: runRow, error: e0 } = await db.from("sheet_import_runs").insert({
     kind: body.action, started_by: by,
-    sources: { [TAB_FY]: { export_id: fy.id, source: fy.source, taken_at: fy.taken_at, rows: fy.rows.length }, [TAB_2026]: { export_id: t26.id, source: t26.source, taken_at: t26.taken_at, rows: t26.rows.length }, invoices: (invoices ?? []).length },
+    sources: { [TAB_FY]: { export_id: fy.id, source: fy.source, taken_at: fy.taken_at, rows: fy.rows.length }, [TAB_2026]: { export_id: t26.id, source: t26.source, taken_at: t26.taken_at, rows: t26.rows.length }, ...(t25 ? { [TAB_2025]: { export_id: t25.id, source: t25.source, taken_at: t25.taken_at, rows: t25.rows.length } } : {}), invoices: (invoices ?? []).length },
   }).select("id").single();
   if (e0) return json({ error: e0.message }, 500);
   const runId = runRow.id as string;
   try {
     const out = run({
-      fy: fy as any, t26: t26 as any, invoices: (invoices ?? []).map((i) => ({ ...i, amount: Number(i.amount) })) as any,
+      fy: fy as any, t26: t26 as any, t25: t25 as any, invoices: (invoices ?? []).map((i) => ({ ...i, amount: Number(i.amount) })) as any,
       clients: clients ?? [], entities: entities ?? [],
       campaigns: (camps ?? []).map((c) => ({ ...c, has_invoice_date: dated.has(c.id) })), overrides: (overrides ?? []) as any, rates,
       newId: () => crypto.randomUUID(),
