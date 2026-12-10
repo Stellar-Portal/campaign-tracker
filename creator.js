@@ -4,8 +4,8 @@
 // again) → approved → send that video's posted link (it lands in the campaign folder in Stellar OS) → locked.
 // Then payment details if missing.
 // Talks only to the `creator-portal` function; draft videos upload straight to private storage with a signed link.
-import { SUPABASE_URL } from "./config.js?v=20261210a";
-import { COUNTRIES as countries } from "./countries.js?v=20261210a";
+import { SUPABASE_URL } from "./config.js?v=20261210b";
+import { COUNTRIES as countries } from "./countries.js?v=20261210b";
 
 const FN = `${SUPABASE_URL}/functions/v1/creator-portal`;
 const card = document.getElementById("card");

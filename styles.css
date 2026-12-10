@@ -2867,3 +2867,13 @@ td > .oc-badge:first-child { margin-left: 0; }
 .dk-archived[open] > summary h2::before { content: "▾ "; }
 .dk-archived .dk-card { opacity: .72; }
 .dk-archived-note { margin: 0 0 16px; }
+
+/* One link per deck */
+.dk-main { display: grid; gap: 12px; }
+.dk-main.dk-off .dk-url code { opacity: .5; text-decoration: line-through; }
+.dk-url { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.dk-url code { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; padding: 8px 10px; border-radius: 8px; background: var(--soft, #f3f3f5); font-size: .85rem; }
+.dk-opts { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
+.dk-opts label { display: flex; align-items: center; gap: 8px; font-size: .9rem; white-space: nowrap; }
+.dk-older { margin-top: 14px; }
+.dk-older summary { cursor: pointer; color: var(--muted, #777); }

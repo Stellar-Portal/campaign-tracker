@@ -38,3 +38,4 @@
 
 ## Decks: archive (2026-12-10)
 - Decks list: archived decks sit in a closed "Archived (n)" section under the live ones. Deck page: Archive (confirm, links go off at once) / Unarchive (links stay off; switch them on one by one); while archived the link switches and New link are hidden or locked.
+- One link per deck (Sam, 2026-12-10): the deck page shows a single "Link" panel (the newest link that is on, else the newest): copy, email asked, expiry, on/off, views. "Make the link" creates it with email asked and no expiry (label = deck title, no dialog). Links made before stay working under "Older links" (views, on/off, copy). Views show the link name only when a deck has more than one link.

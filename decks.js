@@ -2,8 +2,8 @@
 // Decks come in from Figma Slides through the "Send to Stellar OS" Figma button (figma-plugin/), which
 // calls the deck-import function. Here the team makes links, switches them off, sees who viewed what,
 // adds videos the import couldn't fetch, and keeps an eye on the Figma connection's expiry date.
-import { confirmDialog } from "./dialog.js?v=20261210a";
-import { loadClients, addPersonDialog } from "./clients.js?v=20261210a";
+import { confirmDialog } from "./dialog.js?v=20261210b";
+import { loadClients, addPersonDialog } from "./clients.js?v=20261210b";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // What a link asks for before showing the deck.
@@ -301,6 +301,10 @@ async function renderDeck(app, sb, ctx, id) {
   for (const c of clicks.data ?? []) (clicksBy[c.session_id] ??= []).push(c);
   const missing = (spots.data ?? []).filter((s) => s.kind === "video" && s.status !== "ready");
   const linkName = Object.fromEntries(L.map((l) => [l.id, l.label || "Link"]));
+  // One link per deck (Sam, 2026-12-10): the newest link that is on (else the newest) is the deck's link;
+  // links made before stay working and sit under "Older links".
+  const main = L.find((l) => l.enabled) ?? L[0] ?? null;
+  const older = L.filter((l) => l !== main);
   const viewsBy = {};
   for (const s of V) viewsBy[s.link_id] = (viewsBy[s.link_id] ?? 0) + 1;
   const people = new Set(V.map((s) => s.email).filter(Boolean));
@@ -319,7 +323,7 @@ async function renderDeck(app, sb, ctx, id) {
         <p class="muted small" style="margin:6px 0 0">${ver.data?.slide_count ?? S.length} slides · version ${ver.data?.version ?? 1}, sent ${esc(ago(ver.data?.created_at))}${ver.data?.created_by && ver.data.created_by !== "system" ? ` by ${esc(ver.data.created_by.split("@")[0])}` : ""}${deck.figma_url ? ` · <a href="${esc(deck.figma_url)}" target="_blank" rel="noopener">Open in Figma</a>` : ""}</p></div>
         <div class="actions" style="margin:0"><button type="button" id="dk-rename">Rename</button>${deck.archived_at
           ? `<button type="button" id="dk-unarchive">Unarchive</button>`
-          : `<button type="button" id="dk-archive">Archive</button><button type="button" class="primary" id="dk-new">New link</button>`}</div></div>
+          : `<button type="button" id="dk-archive">Archive</button><button type="button" class="primary" id="dk-new">${main ? "Copy link" : "Make the link"}</button>`}</div></div>
       ${deck.archived_at ? `<div class="panel dk-archived-note"><b>Archived ${esc(day(deck.archived_at))}${deck.archived_by ? ` by ${esc(deck.archived_by.split("@")[0])}` : ""}.</b> All its links are off: anyone opening one sees "This link isn't active". Views and who opened it are kept.</div>` : ""}
 
       <div class="an-hero dk-hero">
@@ -335,15 +339,23 @@ async function renderDeck(app, sb, ctx, id) {
         ${missing.map((m) => `<div class="dk-fixrow">${thumb[m.n] ? `<img src="${esc(thumb[m.n])}" alt="">` : ""}<span><b>Slide ${m.n}</b> · ${esc(m.layer_name || "Video")}<br><span class="muted small">${esc(m.note || "")}</span></span>
           <label class="dk-up"><input type="file" accept="video/mp4,video/quicktime,video/webm" data-spot="${m.id}" data-n="${m.n}" hidden><span>Upload video</span></label></div>`).join("")}</div>` : ""}
 
-      <div class="panel dk-panel"><div class="dk-head"><h2>Links</h2><span class="muted small">Make one link per company or person, so you know who's viewing.</span></div>
-        ${!L.length ? `<p class="muted" style="margin:0">No links yet.${deck.archived_at ? "" : ` <button type="button" class="linkish" id="dk-new2">Make the first link</button>`}</p>` : `
-        <div class="table-wrap dk-tbl"><table><thead><tr><th>Name</th><th>Views</th><th>Email asked</th><th>Expires</th><th>On</th><th></th></tr></thead><tbody>
-          ${L.map((l) => `<tr class="${l.enabled ? "" : "dk-off"}"><td><b>${esc(l.label || "Link")}</b><br><span class="muted small">made ${esc(day(l.created_at))}</span></td>
-            <td>${viewsBy[l.id] ?? 0}</td><td><select class="dk-gate" data-gate="${l.id}" aria-label="Email asked for ${esc(l.label || "this link")}">${GATES.map(([k, t]) => `<option value="${k}"${k === gateOf(l) ? " selected" : ""}>${t}</option>`).join("")}</select></td>
-            <td><input type="date" value="${esc(l.expires_at ? l.expires_at.slice(0, 10) : "")}" data-exp="${l.id}" aria-label="Expiry date"></td>
-            <td><label class="switch"><input type="checkbox" data-on="${l.id}" ${l.enabled ? "checked" : ""}${deck.archived_at ? " disabled title=\"Unarchive the deck to switch links on\"" : ""} aria-label="Link on"><span></span></label></td>
+      <div class="panel dk-panel"><div class="dk-head"><h2>Link</h2><span class="muted small">One link per deck. Viewers type their email, so you see who opened it.</span></div>
+        ${!main ? `<p class="muted" style="margin:0">No link yet.${deck.archived_at ? "" : ` <button type="button" class="linkish" id="dk-new2">Make the link</button>`}</p>` : `
+        <div class="dk-main ${main.enabled ? "" : "dk-off"}">
+          <div class="dk-url"><code>${esc(deckUrl(main.token))}</code><button type="button" data-link="${esc(main.token)}">Copy link</button></div>
+          <div class="dk-opts">
+            <label>Email asked <select class="dk-gate" data-gate="${main.id}">${GATES.map(([k, t]) => `<option value="${k}"${k === gateOf(main) ? " selected" : ""}>${t}</option>`).join("")}</select></label>
+            <label>Expires <input type="date" value="${esc(main.expires_at ? main.expires_at.slice(0, 10) : "")}" data-exp="${main.id}"></label>
+            <label class="dk-on">On <span class="switch"><input type="checkbox" data-on="${main.id}" ${main.enabled ? "checked" : ""}${deck.archived_at ? " disabled title=\"Unarchive the deck to switch the link on\"" : ""} aria-label="Link on"><span></span></span></label>
+            <span class="muted small">${viewsBy[main.id] ?? 0} view${(viewsBy[main.id] ?? 0) === 1 ? "" : "s"}</span>
+          </div></div>
+        ${older.length ? `<details class="dk-older"><summary class="small">Older links (${older.length}): they still work for whoever has them</summary>
+        <div class="table-wrap dk-tbl"><table><thead><tr><th>Name</th><th>Views</th><th>On</th><th></th></tr></thead><tbody>
+          ${older.map((l) => `<tr class="${l.enabled ? "" : "dk-off"}"><td><b>${esc(l.label || "Link")}</b><br><span class="muted small">made ${esc(day(l.created_at))}</span></td>
+            <td>${viewsBy[l.id] ?? 0}</td>
+            <td><label class="switch"><input type="checkbox" data-on="${l.id}" ${l.enabled ? "checked" : ""}${deck.archived_at ? " disabled" : ""} aria-label="Link on"><span></span></label></td>
             <td class="dk-acts"><button type="button" data-link="${esc(l.token)}">Copy link</button></td></tr>`).join("")}
-        </tbody></table></div>`}</div>
+        </tbody></table></div></details>` : ""}`}</div>
 
       ${S.length ? `<div class="panel dk-panel"><div class="dk-head"><h2>Slides</h2><span class="muted small">Average time on each slide, and how many views reached it.</span></div>
         <div class="dk-slides">${slideAvg.map((x) => `<div class="dk-sl">${thumb[x.n] ? `<img src="${esc(thumb[x.n])}" alt="Slide ${x.n}" loading="lazy">` : `<span class="dk-noimg"></span>`}
@@ -355,7 +367,7 @@ async function renderDeck(app, sb, ctx, id) {
         <div class="dk-views">${V.slice(0, 200).map((s) => {
           const c = clicksBy[s.id] ?? [], seen = Object.keys(bySess[s.id] ?? {}).length;
           return `<div class="dk-view${open === s.id ? " on" : ""}"><button type="button" class="dk-vrow" data-view="${s.id}" aria-expanded="${open === s.id}">
-            <span><b>${esc(s.email || "No email")}</b>${company(s.email)}${s.verified ? ` <span class="dk-ok" title="Email checked with a code">✓ checked</span>` : ""}<br><span class="muted small">${esc(ago(s.started_at))} · ${esc(linkName[s.link_id] ?? "Link")}</span></span>
+            <span><b>${esc(s.email || "No email")}</b>${company(s.email)}${s.verified ? ` <span class="dk-ok" title="Email checked with a code">✓ checked</span>` : ""}<br><span class="muted small">${esc(ago(s.started_at))}${L.length > 1 ? ` · ${esc(linkName[s.link_id] ?? "Link")}` : ""}</span></span>
             <span class="small">${dur(s.total_ms)}</span><span class="small">${seen}/${s.slide_count || S.length} slides</span>
             <span class="small muted">${[s.device, s.browser, place(s.timezone) || s.country].filter(Boolean).map(esc).join(" · ")}</span>
             <span class="small">${c.length ? `${c.length} click${c.length === 1 ? "" : "s"}` : ""}</span></button>
@@ -405,7 +417,7 @@ async function renderDeck(app, sb, ctx, id) {
       const { error } = await sb.from("deck_links").update({ expires_at: v }).eq("id", i.dataset.exp);
       ctx.toast?.(error ? error.message : v ? `Link expires ${day(v)}` : "Link never expires");
     }));
-    app.querySelector("#dk-new")?.addEventListener("click", newLink);
+    app.querySelector("#dk-new")?.addEventListener("click", () => main ? copy(deckUrl(main.token), ctx.toast) : newLink());
     app.querySelector("#dk-archive")?.addEventListener("click", archive);
     app.querySelector("#dk-unarchive")?.addEventListener("click", unarchive);
     wireRequests(app, sb, ctx.toast, () => renderDeck(app, sb, ctx, id));
@@ -433,29 +445,12 @@ async function renderDeck(app, sb, ctx, id) {
     renderDeck(app, sb, ctx, id);
   }
 
-  function newLink() {
-    const d = document.createElement("dialog");
-    d.className = "po-dialog";
-    d.innerHTML = `<form method="dialog">
-      <h2>New link</h2>
-      <p class="muted small">One link per company or person tells you exactly who's viewing.</p>
-      <label>Who is it for? <input name="label" placeholder="e.g. Universal Music · A&amp;R team" required maxlength="120"></label>
-      <label>Before showing the deck <select name="gate">${GATES.map(([k, t, hint]) => `<option value="${k}"${k === "email" ? " selected" : ""}>${t}: ${hint}</option>`).join("")}</select>
-        <span class="muted small" style="font-weight:400">You can change this later in the Links table.</span></label>
-      <label>Expires <input type="date" name="exp"> <span class="muted small">Leave empty to keep it open.</span></label>
-      <div class="actions"><button type="submit" value="ok" class="primary">Make link</button><button type="submit" value="cancel" formnovalidate>Cancel</button></div></form>`;
-    document.body.append(d);
-    d.addEventListener("close", async () => {
-      if (d.returnValue === "ok") {
-        const f = d.querySelector("form");
-        const exp = f.exp.value ? new Date(`${f.exp.value}T23:59:59`).toISOString() : null;
-        const { data, error } = await sb.from("deck_links").insert({ deck_id: id, label: f.label.value.trim(), require_email: f.gate.value !== "none", verify_email: f.gate.value === "code", expires_at: exp, created_by: await myEmail(sb) }).select("token").single();
-        if (error) ctx.toast?.(error.message);
-        else { await copy(deckUrl(data.token), ctx.toast, "Link made and copied"); reload(); }
-      }
-      d.remove();
-    });
-    d.showModal();
+  // Makes the deck's one link: viewers type their email, no expiry. Settings can be changed on the page.
+  async function newLink() {
+    const { data, error } = await sb.from("deck_links").insert({ deck_id: id, label: deck.title, require_email: true, verify_email: false, expires_at: null, created_by: await myEmail(sb) }).select("token").single();
+    if (error) { ctx.toast?.(error.message); return; }
+    await copy(deckUrl(data.token), ctx.toast, "Link made and copied");
+    reload();
   }
 
   function rename() {
