@@ -2,7 +2,7 @@
 // No login. The `deck-view` function checks the link, hands out slide images and videos as
 // short-lived links, and records time per slide. Time only counts while this tab is visible;
 // totals are running sums, so resending them (heartbeat, page close, retry) never double-counts.
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "./config.js?v=20261210b";
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "./config.js?v=20261210c";
 
 const FN = `${SUPABASE_URL}/functions/v1/deck-view`;
 const app = document.getElementById("app");
@@ -263,12 +263,12 @@ function start(d) {
   let soundOn = false;
   const SPEAKER = (on) => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4z"/>${on ? '<path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>' : '<path d="m22 9-6 6M16 9l6 6"/>'}</svg>`;
   function drawSound() {
-    const on = [...stage.querySelectorAll("video")].some((x) => !x.muted);
+    const on = [...stage.querySelectorAll("video:not([data-silent])")].some((x) => !x.muted);
     stage.querySelectorAll(".snd").forEach((b) => { b.innerHTML = `${SPEAKER(on)}<span>${on ? "Sound on" : "Tap for sound"}</span>`; b.setAttribute("aria-pressed", String(on)); b.classList.toggle("on", on); });
   }
   function setSound(on) {
     soundOn = on;
-    stage.querySelectorAll("video").forEach((x) => { x.muted = !on; if (on) x.play().catch(() => {}); });
+    stage.querySelectorAll("video:not([data-silent])").forEach((x) => { x.muted = !on; if (on) x.play().catch(() => {}); });
     drawSound();
   }
 
@@ -290,21 +290,27 @@ function start(d) {
       const pos = `left:${sp.x}%;top:${sp.y}%;width:${sp.w}%;height:${sp.h}%`;
       if (sp.kind === "video" && sp.url) {
         const v = document.createElement("video");
-        Object.assign(v, { src: sp.url, muted: !soundOn, loop: true, autoplay: true, playsInline: true, preload: "auto" });
+        // A video set to "always muted" plays without sound and has no sound button.
+        const silent = !!sp.muted;
+        Object.assign(v, { src: sp.url, muted: silent || !soundOn, loop: true, autoplay: true, playsInline: true, preload: "auto" });
         v.setAttribute("playsinline", "");
-        if (!soundOn) v.setAttribute("muted", "");
-        v.addEventListener("click", () => setSound(v.muted));
+        if (silent || !soundOn) v.setAttribute("muted", "");
+        if (silent) v.dataset.silent = "1";
+        else v.addEventListener("click", () => setSound(v.muted));
+        // Fit the video the way Figma does: "Fit" shows all of it, the others fill the box.
+        if (sp.fit === "FIT") v.style.objectFit = "contain";
         const c = sp.clip?.w > 0 && sp.clip?.h > 0 ? sp.clip : null;
         if (c) {
           // A parent frame (e.g. a phone mockup) shows only part of the video: clip to that area, rounded like the frame.
           const box = document.createElement("div");
           box.className = "spot vclip";
-          box.style.cssText = `left:${c.x}%;top:${c.y}%;width:${c.w}%;height:${c.h}%;border-radius:${c.r || 0}cqw`;
-          v.style.cssText = `left:${((sp.x - c.x) / c.w) * 100}%;top:${((sp.y - c.y) / c.h) * 100}%;width:${(sp.w / c.w) * 100}%;height:${(sp.h / c.h) * 100}%`;
+          const rad = Array.isArray(c.r) ? c.r.map((x) => `${x || 0}cqw`).join(" ") : `${c.r || 0}cqw`;
+          box.style.cssText = `left:${c.x}%;top:${c.y}%;width:${c.w}%;height:${c.h}%;border-radius:${rad}`;
+          v.style.cssText += `;left:${((sp.x - c.x) / c.w) * 100}%;top:${((sp.y - c.y) / c.h) * 100}%;width:${(sp.w / c.w) * 100}%;height:${(sp.h / c.h) * 100}%`;
           box.append(v);
           stage.append(box);
         } else {
-          v.className = "spot"; v.style.cssText = pos;
+          v.className = "spot"; v.style.cssText += `;${pos}`;
           stage.append(v);
         }
         // Layers that sit above the video in Figma (a phone's frame, a caption) go back on top of it.
@@ -324,6 +330,7 @@ function start(d) {
         v.addEventListener("playing", reveal);
         imgs.forEach((im) => { im.addEventListener("load", reveal, { once: true }); im.addEventListener("error", () => { im.remove(); imgs.splice(imgs.indexOf(im), 1); reveal(); }, { once: true }); });
         // Browsers start videos muted; this button turns sound on (and keeps it on for the next videos).
+        if (silent) { v.play().catch(() => {}); continue; }
         const a = c ?? sp, btn = document.createElement("button");
         btn.type = "button"; btn.className = "snd";
         btn.style.cssText = `left:calc(${a.x + a.w}% - 12px);top:calc(${a.y + a.h}% - 12px)`;

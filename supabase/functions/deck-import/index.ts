@@ -101,9 +101,10 @@ async function build(body: any, user: string) {
   // Videos already saved for this deck (downloaded before, or uploaded by hand) are reused, not fetched again.
   const { data: olderVersions } = await db.from("deck_versions").select("id").eq("deck_id", deckId).neq("id", ver.id);
   const { data: saved } = olderVersions?.length
-    ? await db.from("deck_spots").select("tiktok_id,layer_name,video_path").in("version_id", olderVersions.map((v) => v.id)).eq("kind", "video").eq("status", "ready").not("video_path", "is", null)
+    ? await db.from("deck_spots").select("tiktok_id,layer_name,video_path,muted").in("version_id", olderVersions.map((v) => v.id)).eq("kind", "video").eq("status", "ready").not("video_path", "is", null)
     : { data: [] as any[] };
-  const reuse = (tiktok: string | null, name: string) => (saved ?? []).find((v) => (tiktok && v.tiktok_id === tiktok) || (!tiktok && v.layer_name === name))?.video_path ?? null;
+  const earlier = (tiktok: string | null, name: string) => (saved ?? []).find((v) => (tiktok && v.tiktok_id === tiktok) || (!tiktok && v.layer_name === name)) ?? null;
+  const reuse = (tiktok: string | null, name: string) => earlier(tiktok, name)?.video_path ?? null;
   try {
     // 1. Slide images, rendered by Figma, 10 per request.
     const urls: Record<string, string> = {};
@@ -154,7 +155,11 @@ async function build(body: any, user: string) {
         const row: any = { version_id: ver.id, n, kind: "video", layer_name: name, tiktok_id: tiktok,
           x: pct(num(v.x, -W, W), W), y: pct(num(v.y, -H, H), H), w: pct(num(v.w, 0, W), W), h: pct(num(v.h, 0, H), H), status: "missing" };
         const c = v.clip;
-        if (c && typeof c === "object") row.clip = { x: pct(num(c.x, -W, W), W), y: pct(num(c.y, -H, H), H), w: pct(num(c.w, 0, W), W), h: pct(num(c.h, 0, H), H), r: pct(num(c.r, 0, W), W) };
+        if (c && typeof c === "object") row.clip = { x: pct(num(c.x, -W, W), W), y: pct(num(c.y, -H, H), H), w: pct(num(c.w, 0, W), W), h: pct(num(c.h, 0, H), H),
+          r: Array.isArray(c.r) ? c.r.slice(0, 4).map((x: unknown) => pct(num(x, 0, W), W)) : pct(num(c.r, 0, W), W) };
+        if (["FILL", "FIT", "CROP", "TILE"].includes(String(v.fit))) row.fit = String(v.fit);
+        // Always muted: "muted" in the layer name, or the same video was set to muted in an earlier version.
+        row.muted = /\bmuted?\b|no ?sound/i.test(name) || !!earlier(tiktok, name)?.muted;
         const over = (Array.isArray(v.overlays) ? v.overlays : []).filter((o: any) => overPaths[String(o.node)])
           .map((o: any) => ({ path: overPaths[String(o.node)], x: pct(num(o.x, -W, W), W), y: pct(num(o.y, -H, H), H), w: pct(num(o.w, 0, W), W), h: pct(num(o.h, 0, H), H) }));
         if (over.length) row.overlays = over;

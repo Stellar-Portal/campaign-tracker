@@ -1,14 +1,14 @@
-import { confirmDialog } from "./dialog.js?v=20261210b";
+import { confirmDialog } from "./dialog.js?v=20261210c";
 // Creator roster: the creators Stellar works with, each with topline numbers from their recent
 // TikTok videos (ScrapeCreators, refreshed weekly by the roster Edge Function) and, on request,
 // audience insights (Influencers.club "analytics", 0.8 credit) and contact email ("profile", 0.2 credit), kept 60 days.
 //
 // Routes: #/roster · #/creator/<creator id>
-import { esc, flag, regionName, ago, compact, big } from "./report.js?v=20261210b";
-import { PLATFORMS, PLATFORM_ORDER, platformOf, detectPlatform } from "./platforms.js?v=20261210b";
-import { openCreatorImport } from "./creator-import.js?v=20261210b";
-import { COUNTRIES } from "./countries.js?v=20261210b";
-import { copyDetailsLink } from "./payouts.js?v=20261210b";
+import { esc, flag, regionName, ago, compact, big } from "./report.js?v=20261210c";
+import { PLATFORMS, PLATFORM_ORDER, platformOf, detectPlatform } from "./platforms.js?v=20261210c";
+import { openCreatorImport } from "./creator-import.js?v=20261210c";
+import { COUNTRIES } from "./countries.js?v=20261210c";
+import { copyDetailsLink } from "./payouts.js?v=20261210c";
 
 const SORTS = {
   added: ["Recently added", (c) => c.roster_added_at ?? "", -1],

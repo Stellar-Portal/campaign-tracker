@@ -2877,3 +2877,7 @@ td > .oc-badge:first-child { margin-left: 0; }
 .dk-opts label { display: flex; align-items: center; gap: 8px; font-size: .9rem; white-space: nowrap; }
 .dk-older { margin-top: 14px; }
 .dk-older summary { cursor: pointer; color: var(--muted, #777); }
+
+/* Deck videos: always muted */
+.dk-vids { display: grid; gap: 10px; }
+.dk-vid { align-items: flex-start; }

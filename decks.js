@@ -2,8 +2,8 @@
 // Decks come in from Figma Slides through the "Send to Stellar OS" Figma button (figma-plugin/), which
 // calls the deck-import function. Here the team makes links, switches them off, sees who viewed what,
 // adds videos the import couldn't fetch, and keeps an eye on the Figma connection's expiry date.
-import { confirmDialog } from "./dialog.js?v=20261210b";
-import { loadClients, addPersonDialog } from "./clients.js?v=20261210b";
+import { confirmDialog } from "./dialog.js?v=20261210c";
+import { loadClients, addPersonDialog } from "./clients.js?v=20261210c";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // What a link asks for before showing the deck.
@@ -273,7 +273,7 @@ async function renderDeck(app, sb, ctx, id) {
   const [ver, slides, spots, links, sess, cl, reqs] = await Promise.all([
     sb.from("deck_versions").select("id,version,slide_count,note,created_at,created_by").eq("id", deck.current_version_id).maybeSingle(),
     sb.from("deck_slides").select("n,image_path").eq("version_id", deck.current_version_id).order("n"),
-    sb.from("deck_spots").select("id,n,kind,label,layer_name,status,note,video_path").eq("version_id", deck.current_version_id).order("n"),
+    sb.from("deck_spots").select("id,n,kind,label,layer_name,status,note,video_path,muted").eq("version_id", deck.current_version_id).order("n"),
     sb.from("deck_links").select("id,token,label,enabled,expires_at,require_email,verify_email,created_at,created_by").eq("deck_id", id).order("created_at", { ascending: false }),
     sb.from("deck_sessions").select("id,link_id,email,verified,started_at,last_seen_at,total_ms,furthest_slide,slide_count,device,browser,os,country,timezone").eq("deck_id", id).order("started_at", { ascending: false }).limit(1000),
     loadClients(sb).catch(() => null),
@@ -300,6 +300,9 @@ async function renderDeck(app, sb, ctx, id) {
   const clicksBy = {};
   for (const c of clicks.data ?? []) (clicksBy[c.session_id] ??= []).push(c);
   const missing = (spots.data ?? []).filter((s) => s.kind === "video" && s.status !== "ready");
+  const vids = (spots.data ?? []).filter((s) => s.kind === "video" && s.status === "ready");
+  // A video's name in Figma is often its TikTok link: show "@handle" (or the file name) instead.
+  const vidName = (m) => { const t = String(m.layer_name || "").match(/tiktok\.com\/(@[\w.]+)/i); return t ? `${t[1]} on TikTok` : (m.layer_name || "Video").replace(/\s+\d+$/, ""); };
   const linkName = Object.fromEntries(L.map((l) => [l.id, l.label || "Link"]));
   // One link per deck (Sam, 2026-12-10): the newest link that is on (else the newest) is the deck's link;
   // links made before stay working and sit under "Older links".
@@ -356,6 +359,11 @@ async function renderDeck(app, sb, ctx, id) {
             <td><label class="switch"><input type="checkbox" data-on="${l.id}" ${l.enabled ? "checked" : ""}${deck.archived_at ? " disabled" : ""} aria-label="Link on"><span></span></label></td>
             <td class="dk-acts"><button type="button" data-link="${esc(l.token)}">Copy link</button></td></tr>`).join("")}
         </tbody></table></div></details>` : ""}`}</div>
+
+      ${vids.length ? `<div class="panel dk-panel"><div class="dk-head"><h2>Videos</h2><span class="muted small">Videos play by themselves without sound; viewers can tap to turn sound on. "Always muted" removes that option.</span></div>
+        <div class="dk-vids">${vids.map((m) => `<label class="check dk-vid"><input type="checkbox" data-mute="${m.id}" ${m.muted ? "checked" : ""}>
+          <span><b>Slide ${m.n}</b> · ${esc(vidName(m))}<br><span class="muted small">${m.muted ? "Always muted" : "Viewers can turn sound on"}</span></span></label>`).join("")}</div>
+        <p class="muted small" style="margin:10px 0 0">Kept when you send the deck again from Figma. Adding "muted" to the video's layer name in Figma does the same.</p></div>` : ""}
 
       ${S.length ? `<div class="panel dk-panel"><div class="dk-head"><h2>Slides</h2><span class="muted small">Average time on each slide, and how many views reached it.</span></div>
         <div class="dk-slides">${slideAvg.map((x) => `<div class="dk-sl">${thumb[x.n] ? `<img src="${esc(thumb[x.n])}" alt="Slide ${x.n}" loading="lazy">` : `<span class="dk-noimg"></span>`}
@@ -424,6 +432,12 @@ async function renderDeck(app, sb, ctx, id) {
     app.querySelector("#dk-new2")?.addEventListener("click", newLink);
     app.querySelector("#dk-rename").onclick = rename;
     app.querySelectorAll("[data-spot]").forEach((inp) => (inp.onchange = () => upload(inp)));
+    app.querySelectorAll("[data-mute]").forEach((i) => (i.onchange = async () => {
+      const { error } = await sb.from("deck_spots").update({ muted: i.checked }).eq("id", i.dataset.mute);
+      if (error) { i.checked = !i.checked; ctx.toast?.(error.message); return; }
+      i.closest(".dk-vid").querySelector(".muted.small").textContent = i.checked ? "Always muted" : "Viewers can turn sound on";
+      ctx.toast?.(i.checked ? "This video now always plays muted" : "Viewers can turn sound on again");
+    }));
   }
 
   async function archive() {

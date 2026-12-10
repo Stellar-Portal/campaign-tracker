@@ -14,22 +14,36 @@ function rel(slide, b) {
   return { x: Math.round(b.x - sx), y: Math.round(b.y - sy), w: Math.round(b.width), h: Math.round(b.height) };
 }
 
-// The part of a video that its parent frames (e.g. a phone mockup) leave visible, and their corner radius.
+// The part of a video that its parent frames (e.g. a phone mockup) leave visible, and the rounding of each
+// corner. A frame's rounding only counts at the corners the visible part shares with that frame: a video
+// that sits in the middle of a rounded phone screen keeps square corners.
+const radii = (n) => typeof n.cornerRadius === "number"
+  ? [n.cornerRadius, n.cornerRadius, n.cornerRadius, n.cornerRadius]
+  : [n.topLeftRadius || 0, n.topRightRadius || 0, n.bottomRightRadius || 0, n.bottomLeftRadius || 0];
 function visible(node, slide) {
   const b = node.absoluteBoundingBox;
   let c = { x1: b.x, y1: b.y, x2: b.x + b.width, y2: b.y + b.height };
-  let r = typeof node.cornerRadius === "number" ? node.cornerRadius : 0;
+  const frames = [];
   for (let p = node.parent; p && p.type !== "SLIDE"; p = p.parent) {
     if (!p.clipsContent || !p.absoluteBoundingBox) continue;
     const pb = p.absoluteBoundingBox;
+    frames.push({ x1: pb.x, y1: pb.y, x2: pb.x + pb.width, y2: pb.y + pb.height, r: radii(p) });
     c = { x1: Math.max(c.x1, pb.x), y1: Math.max(c.y1, pb.y), x2: Math.min(c.x2, pb.x + pb.width), y2: Math.min(c.y2, pb.y + pb.height) };
-    if (typeof p.cornerRadius === "number" && p.cornerRadius > r) r = p.cornerRadius;
   }
   const sx = slide.absoluteTransform[0][2], sy = slide.absoluteTransform[1][2];
   c = { x1: Math.max(c.x1, sx), y1: Math.max(c.y1, sy), x2: Math.min(c.x2, sx + slide.width), y2: Math.min(c.y2, sy + slide.height) };
   if (c.x2 <= c.x1 || c.y2 <= c.y1) return null;
+  const near = (a, z) => Math.abs(a - z) < 1.5;
+  const own = { x1: b.x, y1: b.y, x2: b.x + b.width, y2: b.y + b.height, r: radii(node) };
+  const r = [0, 0, 0, 0];
+  for (const f of [own, ...frames]) {
+    if (near(c.x1, f.x1) && near(c.y1, f.y1)) r[0] = Math.max(r[0], f.r[0]);
+    if (near(c.x2, f.x2) && near(c.y1, f.y1)) r[1] = Math.max(r[1], f.r[1]);
+    if (near(c.x2, f.x2) && near(c.y2, f.y2)) r[2] = Math.max(r[2], f.r[2]);
+    if (near(c.x1, f.x1) && near(c.y2, f.y2)) r[3] = Math.max(r[3], f.r[3]);
+  }
   const v = rel(slide, { x: c.x1, y: c.y1, width: c.x2 - c.x1, height: c.y2 - c.y1 });
-  v.r = Math.round(r);
+  v.r = r.map(Math.round);
   return v;
 }
 
@@ -69,9 +83,10 @@ function collect() {
           }
         }
         if ("fills" in n && Array.isArray(n.fills) && n.fills.some((f) => f.type === "VIDEO" && f.visible !== false)) {
-          const v = Object.assign({ name: n.name }, rel(slide, n.absoluteBoundingBox));
+          const fill = n.fills.find((f) => f.type === "VIDEO" && f.visible !== false);
+          const v = Object.assign({ name: n.name, fit: fill.scaleMode || "FILL" }, rel(slide, n.absoluteBoundingBox));
           const clip = visible(n, slide);
-          if (clip && (clip.x !== v.x || clip.y !== v.y || clip.w !== v.w || clip.h !== v.h || clip.r)) v.clip = clip;
+          if (clip && (clip.x !== v.x || clip.y !== v.y || clip.w !== v.w || clip.h !== v.h || clip.r.some((x) => x > 0))) v.clip = clip;
           const over = above(n, slide, clip || v);
           if (over.length) v.overlays = over;
           videos.push(v);
