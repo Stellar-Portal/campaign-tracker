@@ -2,8 +2,8 @@
 // Decks come in from Figma Slides through the "Send to Stellar OS" Figma button (figma-plugin/), which
 // calls the deck-import function. Here the team makes links, switches them off, sees who viewed what,
 // adds videos the import couldn't fetch, and keeps an eye on the Figma connection's expiry date.
-import { confirmDialog } from "./dialog.js?v=20261208b";
-import { loadClients, addPersonDialog } from "./clients.js?v=20261208b";
+import { confirmDialog } from "./dialog.js?v=20261210a";
+import { loadClients, addPersonDialog } from "./clients.js?v=20261210a";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // What a link asks for before showing the deck.
@@ -210,7 +210,7 @@ export async function renderDecks(app, sb, ctx) {
   if (ctx.parts[1]) return renderDeck(app, sb, ctx, ctx.parts[1]);
   app.innerHTML = `<p class="muted pad">Loading decks…</p>`;
   const [dk, ss, exp, reqs] = await Promise.all([
-    sb.from("decks").select("id,title,current_version_id,updated_at,created_at").order("updated_at", { ascending: false }),
+    sb.from("decks").select("id,title,current_version_id,updated_at,created_at,archived_at").order("updated_at", { ascending: false }),
     sb.from("deck_sessions").select("deck_id,email,started_at").order("started_at", { ascending: false }).limit(5000),
     sb.rpc("figma_token_expiry"),
     loadRequests(sb).catch(() => []),
@@ -229,6 +229,7 @@ export async function renderDecks(app, sb, ctx) {
   const cover = Object.fromEntries((covers.data ?? []).map((c) => [c.version_id, urls[c.image_path]]));
   const views = {};
   for (const s of ss.data ?? []) (views[s.deck_id] ??= []).push(s);
+  const live = decks.filter((d) => !d.archived_at), old = decks.filter((d) => d.archived_at);
 
   app.innerHTML = `
     <div class="page-head"><div><h1>Decks</h1>
@@ -239,7 +240,12 @@ export async function renderDecks(app, sb, ctx) {
     ${!decks.length ? `<div class="panel dk-empty"><h2>No decks yet</h2>
       <p class="muted">Decks come straight from Figma Slides. Set up the <b>Send to Stellar OS</b> button once (two minutes), then send any deck from Figma.</p>
       <button type="button" class="primary" id="dk-btn2">Set up the Figma button</button></div>` : `
-    <div class="dk-grid">${decks.map((d) => {
+    <div class="dk-grid">${live.map(card).join("")}</div>
+    ${!live.length ? `<p class="muted">Every deck is archived.</p>` : ""}
+    ${old.length ? `<details class="dk-archived"><summary><h2>Archived <span class="muted small">(${old.length})</span></h2>
+      <span class="muted small">Links are off. Who opened them is kept, so clients still show on the Clients page.</span></summary>
+      <div class="dk-grid">${old.map(card).join("")}</div></details>` : ""}`}`;
+  function card(d) {
       const v = ver[d.current_version_id] ?? {}, vw = views[d.id] ?? [];
       const people = new Set(vw.map((s) => s.email).filter(Boolean)).size;
       const issues = (v.note ?? "").split("\n").filter(Boolean).length;
@@ -247,8 +253,9 @@ export async function renderDecks(app, sb, ctx) {
         <span class="dk-cover">${cover[d.current_version_id] ? `<img src="${esc(cover[d.current_version_id])}" alt="" loading="lazy">` : ""}${issues ? `<i class="dk-flag">${issues} to fix</i>` : ""}</span>
         <span class="dk-meta"><b>${esc(d.title)}</b>
           <span class="muted small">${v.slide_count ?? 0} slides · updated ${esc(ago(d.updated_at))}</span>
-          <span class="small">${vw.length ? `<b>${vw.length}</b> view${vw.length === 1 ? "" : "s"} · ${people} ${people === 1 ? "person" : "people"} · last ${esc(ago(vw[0].started_at))}` : `<span class="muted">No views yet</span>`}</span></span></a>`;
-    }).join("")}</div>`}`;
+          <span class="small">${vw.length ? `<b>${vw.length}</b> view${vw.length === 1 ? "" : "s"} · ${people} ${people === 1 ? "person" : "people"} · last ${esc(ago(vw[0].started_at))}` : `<span class="muted">No views yet</span>`}</span>
+          ${d.archived_at ? `<span class="muted small">Archived ${esc(day(d.archived_at))}</span>` : ""}</span></a>`;
+  }
   const again = () => renderDecks(app, sb, ctx);
   app.querySelector("#dk-btn").onclick = () => figmaButtonDialog(sb, ctx.toast);
   app.querySelector("#dk-privacy").onclick = () => privacyDialog(sb, ctx.toast, again);
@@ -260,7 +267,7 @@ export async function renderDecks(app, sb, ctx) {
 // ---------- one deck ----------
 async function renderDeck(app, sb, ctx, id) {
   app.innerHTML = `<p class="muted pad">Loading deck…</p>`;
-  const { data: deck, error } = await sb.from("decks").select("id,title,figma_url,current_version_id,updated_at").eq("id", id).maybeSingle();
+  const { data: deck, error } = await sb.from("decks").select("id,title,figma_url,current_version_id,updated_at,archived_at,archived_by").eq("id", id).maybeSingle();
   if (!ctx.isCurrent()) return;
   if (error || !deck) { app.innerHTML = `<div class="panel"><p class="muted" style="margin:0">This deck doesn't exist any more.</p></div>`; return; }
   const [ver, slides, spots, links, sess, cl, reqs] = await Promise.all([
@@ -310,7 +317,10 @@ async function renderDeck(app, sb, ctx, id) {
     app.innerHTML = `
       <div class="page-head"><div><p class="muted small" style="margin:0"><a href="#/decks">Decks</a></p><h1>${esc(deck.title)}</h1>
         <p class="muted small" style="margin:6px 0 0">${ver.data?.slide_count ?? S.length} slides · version ${ver.data?.version ?? 1}, sent ${esc(ago(ver.data?.created_at))}${ver.data?.created_by && ver.data.created_by !== "system" ? ` by ${esc(ver.data.created_by.split("@")[0])}` : ""}${deck.figma_url ? ` · <a href="${esc(deck.figma_url)}" target="_blank" rel="noopener">Open in Figma</a>` : ""}</p></div>
-        <div class="actions" style="margin:0"><button type="button" id="dk-rename">Rename</button><button type="button" class="primary" id="dk-new">New link</button></div></div>
+        <div class="actions" style="margin:0"><button type="button" id="dk-rename">Rename</button>${deck.archived_at
+          ? `<button type="button" id="dk-unarchive">Unarchive</button>`
+          : `<button type="button" id="dk-archive">Archive</button><button type="button" class="primary" id="dk-new">New link</button>`}</div></div>
+      ${deck.archived_at ? `<div class="panel dk-archived-note"><b>Archived ${esc(day(deck.archived_at))}${deck.archived_by ? ` by ${esc(deck.archived_by.split("@")[0])}` : ""}.</b> All its links are off: anyone opening one sees "This link isn't active". Views and who opened it are kept.</div>` : ""}
 
       <div class="an-hero dk-hero">
         <div class="an-hero-card"><div class="l">Views</div><div class="n">${V.length}</div><div class="d">${people.size} ${people.size === 1 ? "person" : "people"}${V[0] ? ` · last ${esc(ago(V[0].started_at))}` : ""}</div></div>
@@ -326,12 +336,12 @@ async function renderDeck(app, sb, ctx, id) {
           <label class="dk-up"><input type="file" accept="video/mp4,video/quicktime,video/webm" data-spot="${m.id}" data-n="${m.n}" hidden><span>Upload video</span></label></div>`).join("")}</div>` : ""}
 
       <div class="panel dk-panel"><div class="dk-head"><h2>Links</h2><span class="muted small">Make one link per company or person, so you know who's viewing.</span></div>
-        ${!L.length ? `<p class="muted" style="margin:0">No links yet. <button type="button" class="linkish" id="dk-new2">Make the first link</button></p>` : `
+        ${!L.length ? `<p class="muted" style="margin:0">No links yet.${deck.archived_at ? "" : ` <button type="button" class="linkish" id="dk-new2">Make the first link</button>`}</p>` : `
         <div class="table-wrap dk-tbl"><table><thead><tr><th>Name</th><th>Views</th><th>Email asked</th><th>Expires</th><th>On</th><th></th></tr></thead><tbody>
           ${L.map((l) => `<tr class="${l.enabled ? "" : "dk-off"}"><td><b>${esc(l.label || "Link")}</b><br><span class="muted small">made ${esc(day(l.created_at))}</span></td>
             <td>${viewsBy[l.id] ?? 0}</td><td><select class="dk-gate" data-gate="${l.id}" aria-label="Email asked for ${esc(l.label || "this link")}">${GATES.map(([k, t]) => `<option value="${k}"${k === gateOf(l) ? " selected" : ""}>${t}</option>`).join("")}</select></td>
             <td><input type="date" value="${esc(l.expires_at ? l.expires_at.slice(0, 10) : "")}" data-exp="${l.id}" aria-label="Expiry date"></td>
-            <td><label class="switch"><input type="checkbox" data-on="${l.id}" ${l.enabled ? "checked" : ""} aria-label="Link on"><span></span></label></td>
+            <td><label class="switch"><input type="checkbox" data-on="${l.id}" ${l.enabled ? "checked" : ""}${deck.archived_at ? " disabled title=\"Unarchive the deck to switch links on\"" : ""} aria-label="Link on"><span></span></label></td>
             <td class="dk-acts"><button type="button" data-link="${esc(l.token)}">Copy link</button></td></tr>`).join("")}
         </tbody></table></div>`}</div>
 
@@ -395,11 +405,32 @@ async function renderDeck(app, sb, ctx, id) {
       const { error } = await sb.from("deck_links").update({ expires_at: v }).eq("id", i.dataset.exp);
       ctx.toast?.(error ? error.message : v ? `Link expires ${day(v)}` : "Link never expires");
     }));
-    app.querySelector("#dk-new").onclick = newLink;
+    app.querySelector("#dk-new")?.addEventListener("click", newLink);
+    app.querySelector("#dk-archive")?.addEventListener("click", archive);
+    app.querySelector("#dk-unarchive")?.addEventListener("click", unarchive);
     wireRequests(app, sb, ctx.toast, () => renderDeck(app, sb, ctx, id));
     app.querySelector("#dk-new2")?.addEventListener("click", newLink);
     app.querySelector("#dk-rename").onclick = rename;
     app.querySelectorAll("[data-spot]").forEach((inp) => (inp.onchange = () => upload(inp)));
+  }
+
+  async function archive() {
+    const on = L.filter((l) => l.enabled).length;
+    const ok = await confirmDialog({ title: "Archive this deck?",
+      body: `${on ? `Its ${on} link${on === 1 ? " is" : "s are"} switched off right away, so nobody can open the deck any more. ` : ""}Views and who opened it are kept. You can unarchive it later.`,
+      confirm: "Archive", danger: false });
+    if (!ok) return;
+    const { error } = await sb.from("decks").update({ archived_at: new Date().toISOString(), archived_by: await myEmail(sb) }).eq("id", id);
+    if (error) { ctx.toast?.(error.message); return; }
+    ctx.toast?.("Deck archived. Its links are off");
+    renderDeck(app, sb, ctx, id);
+  }
+
+  async function unarchive() {
+    const { error } = await sb.from("decks").update({ archived_at: null, archived_by: null }).eq("id", id);
+    if (error) { ctx.toast?.(error.message); return; }
+    ctx.toast?.("Deck is back. Its links stay off until you switch them on");
+    renderDeck(app, sb, ctx, id);
   }
 
   function newLink() {

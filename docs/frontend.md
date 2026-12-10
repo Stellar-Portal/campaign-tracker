@@ -34,3 +34,7 @@
 
 ## Official sheet tab (2026-12-08)
 - `onCopyTab()` / `sheetTab()` in app.js: once `overview_snapshot.sheet` is the official tab, the Campaign Overview page has no sheet delete/create buttons, campaigns that aren't linked say "Kept in the OS only", and `mountSheetLink()` shows a "Link to row N" box on a campaign page when a `sheet_link_review` check exists (admin; calls sheet-sync `link_campaign`).
+
+
+## Decks: archive (2026-12-10)
+- Decks list: archived decks sit in a closed "Archived (n)" section under the live ones. Deck page: Archive (confirm, links go off at once) / Unarchive (links stay off; switch them on one by one); while archived the link switches and New link are hidden or locked.

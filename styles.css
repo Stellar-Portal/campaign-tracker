@@ -2857,3 +2857,13 @@ td > .oc-badge:first-child { margin-left: 0; }
 .sheet-link { margin: 14px 0 0; padding: 12px 14px; border: 1px solid var(--line, #e5e7eb); border-radius: 12px; }
 .sheet-link ul { margin: 6px 0 10px; padding-left: 18px; }
 .sheet-link p { margin: 4px 0 0; }
+
+/* Archived decks */
+.dk-archived { margin-top: 28px; }
+.dk-archived > summary { cursor: pointer; list-style: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 12px; }
+.dk-archived > summary::-webkit-details-marker { display: none; }
+.dk-archived > summary h2 { margin: 0; font-size: 1.05rem; }
+.dk-archived > summary h2::before { content: "▸ "; color: var(--muted, #888); }
+.dk-archived[open] > summary h2::before { content: "▾ "; }
+.dk-archived .dk-card { opacity: .72; }
+.dk-archived-note { margin: 0 0 16px; }

@@ -47,3 +47,7 @@
 - `sheet_import_runs` (summary jsonb), `sheet_records` (one per sheet row: tab, fields, kind record/becomes campaign/duplicate/already in OS, money date + source matched invoice / sheet date / start date estimated), `sheet_invoice_matches`, `sheet_invoice_review` (per invoice: category campaign/not campaign/several campaigns, state), `sheet_import_overrides` (+ RPCs `sheet_import_override_set/clear`, keyed on tab + artist|song|po + occurrence).
 - View `sheet_record_money`: FY quarter + USD at the money date. Not read by Analytics, invoice_money or share until Sam approves the import.
 - Planned (not built): `campaign_outside_invoices` for campaigns e-conomic already invoiced ("invoiced outside the OS"; counts as invoiced in money flags and Analytics, never an invoice request).
+
+
+## Archived decks (Sam, 2026-12-10)
+- `decks.archived_at`, `archived_by`. Trigger `decks_archive_links_off` (after update of archived_at) switches every link of the deck off when it is archived; trigger `deck_links_not_archived` (before insert/update of enabled) refuses switching a link on, or making a new one, while the deck is archived. Unarchiving leaves the links off. Sessions (who opened the deck) are kept, so viewers still count on the Clients page.
